@@ -1,3 +1,4 @@
+import { preserved, reference } from "./continuity";
 import bcrypt from "bcryptjs";
 import sharp, { type Metadata, type Sharp } from "sharp";
 import { randomUUID } from "node:crypto";
@@ -259,7 +260,7 @@ async function adminEndpoint(request: Request, path: string, context: Awaited<Re
     if (client.clientAuthenticationMethods.includes("none")) throw new HttpError(409, "Los clientes públicos no usan secreto.");
 
     let secret = typeof client.clientSecretEncrypted === "string" && input.rotate !== true
-      ? decryptClientSecret(client.clientSecretEncrypted)
+      ? await preserved(reference("client", client._id, client.clientSecretEncrypted)) ?? decryptClientSecret(client.clientSecretEncrypted)
       : "";
     if (!secret) {
       secret = randomToken(32);

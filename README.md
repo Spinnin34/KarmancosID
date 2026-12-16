@@ -2,7 +2,7 @@
 
 Karmancos ID es el proveedor de identidad de Karmancos. Las aplicaciones delegan el inicio de sesión mediante OAuth 2.0 y OpenID Connect; cada usuario conserva sus credenciales en Karmancos ID.
 
-La aplicación y las funciones se ejecutan en Vercel. MongoDB es el único servicio externo de ejecución. El producto no envía correo: el correo se guarda como dato de cuenta y los tokens OIDC solo lo marcan como verificado si la cuenta tiene una verificación registrada.
+La aplicación de producción se ejecuta en Pterodactyl con Bun. MongoDB es el único servicio externo de ejecución. El producto no envía correo: el correo se guarda como dato de cuenta y los tokens OIDC solo lo marcan como verificado si la cuenta tiene una verificación registrada.
 
 ## Funciones
 
@@ -53,6 +53,10 @@ npm run build
 GitHub Actions ejecuta estas comprobaciones para cada push y pull request. Los cambios de protocolo también deben comprobar el SDK (`node --test sdk/test/*.test.js`) y validar el proveedor en staging antes de publicar.
 
 ## Publicación
+
+Consulta [el despliegue con Bun](docs/PTERO.md) para producción.
+
+## Publicación anterior
 
 Configura Vercel con `web/` como directorio raíz y las variables descritas en [despliegue](docs/DEPLOYMENT.md). MongoDB permanece fuera de Vercel. La primera publicación requiere validación de migración, MFA, copias restaurables, alertas, límites de carga, rotación de claves y reversión. La automatización de CI no equivale a una certificación ni a una prueba de carga en producción.
 

@@ -1,3 +1,4 @@
+import { preserved, reference, subjectSector } from "./continuity";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { compactVerify, importPKCS8, importSPKI, SignJWT, jwtVerify, calculateJwkThumbprint } from "jose";
@@ -234,9 +235,8 @@ export function getIssuer(): string {
 export async function pairwiseSubject(user: IdentityUser, client: OAuthClient) {
   const secret = process.env.KARMANCOS_SUBJECT_HMAC_SECRET;
   if (!secret || secret.length < 32) throw new Error("Identity subject signing secret is missing or too short.");
-  const redirectHosts = client.redirectUris.map((uri) => {
-    try { return new URL(uri).hostname; } catch { return null; }
-  }).filter((host): host is string => Boolean(host)).sort();
-  const sector = client.allowedOrigins?.slice().sort()[0] || redirectHosts[0] || client.clientId;
+  const sector = subjectSector(client);
+  const original = await preserved(reference("subject", user._id, sector));
+  if (original) return original;
   return createHmac("sha256", secret).update(`${sector}\0${user._id}`).digest("base64url");
 }
