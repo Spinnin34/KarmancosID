@@ -8,4 +8,9 @@ export interface Account {
 }
 export interface SecuritySummary {
   passkeys: number; sessions: number; mfaEnabled: boolean; mfaRequired: boolean; recoveryCodesLeft: number; passwordChangedAt: string;
+  alerts: { id: string; device: string; occurredAt: string }[];
 }
+export interface ConnectedApp {
+  id: string; name: string; domain: string; url: string; connectedAt: string | null; lastUsedAt: string | null; scopes: string[]; declined: string[];
+}
+export interface AccountEvent { id: string; action: string; subject: string; device: string; newDevice: boolean; occurredAt: string }

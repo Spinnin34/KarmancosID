@@ -22,7 +22,8 @@ test("a new account opens the personal area, signs out and signs back in", async
   await page.goto("/registro");
   const name = await register(page);
   await expect(page.getByRole("heading", { name: "Alba Serrano" })).toBeVisible();
-  await page.getByRole("button", { name: "Cerrar sesión" }).click();
+  await page.getByRole("button", { name: /Menú de la cuenta/ }).click();
+  await page.getByRole("menuitem", { name: "Cerrar sesión" }).click();
   await expect(page.getByRole("heading", { name: "Inicia sesión" })).toBeVisible();
   await page.getByLabel("Usuario o correo").fill(name);
   await page.locator("input[type=password]").fill("no es esta");
@@ -100,6 +101,37 @@ test("personal details are saved and the account can be deleted", async ({ page 
   await expect(page.getByRole("heading", { name: "Inicia sesión" })).toBeVisible();
 });
 
+test("the search lands on the setting and the theme choice survives a reload", async ({ page }) => {
+  await page.goto("/registro");
+  await register(page);
+  await expect(page.getByRole("heading", { name: "Alba Serrano" })).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await expect(page.getByRole("combobox")).toBeFocused();
+  await page.getByRole("combobox", { name: "Qué quieres hacer" }).fill("contrasena cambiar");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Acceso y contraseña" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Cambiar contraseña" })).toBeInViewport();
+  await page.getByRole("button", { name: /Menú de la cuenta/ }).click();
+  await page.getByRole("menuitemradio", { name: "Claro" }).click();
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-scheme", "light");
+});
+
+test("a phone reaches every section from the bottom bar", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto("/cuenta?preview=1");
+  const tabs = page.getByRole("navigation", { name: "Accesos principales" });
+  await tabs.getByRole("link", { name: "Apps" }).click();
+  await page.getByRole("button", { name: "Gestionar Atlas Workspace" }).click();
+  await page.getByRole("checkbox", { name: /Correo electrónico/ }).uncheck();
+  await page.getByRole("button", { name: "Guardar permisos" }).click();
+  await expect(page.getByText("Permisos guardados.")).toBeVisible();
+  await tabs.getByRole("button", { name: "Menú" }).click();
+  await page.getByRole("link", { name: "Dispositivos" }).click();
+  await expect(page.getByRole("heading", { name: "Dispositivos" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Tu cuenta" })).toBeHidden();
+});
+
 test("an administrator must finish two-step verification before the console opens", async ({ page }) => {
   await page.goto("/");
   await page.getByLabel("Usuario o correo").fill("admin@example.test");
@@ -137,7 +169,7 @@ for (const width of [320, 460, 900]) {
   test(`no page scrolls sideways at ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 760 });
     const preview = ["/login?preview=1", "/registro?preview=1", "/consent?preview=1&client_id=demo-client&state=x&scope=profile%20data", "/desarrolladores?preview=1",
-      ...["home", "personal", "security", "devices", "apps", "data", "integrations"].map((id) => `/cuenta?preview=1#${id}`),
+      ...["home", "personal", "security", "devices", "activity", "apps", "data", "integrations"].map((id) => `/cuenta?preview=1#${id}`),
       ...["overview", "applications", "clients", "users", "sessions", "activity"].map((id) => `/admin?preview=1#${id}`)];
     for (const path of preview) {
       await page.goto("about:blank");

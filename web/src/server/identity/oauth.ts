@@ -162,6 +162,7 @@ async function issueCode(session: NonNullable<Awaited<ReturnType<typeof loadSess
   });
   delete session.session.requestedAuthorization;
   await saveSession(session);
+  await collections.consents.updateOne({ _id: consentId(client._id, session.user.email) }, { $set: { lastUsedAt: now } });
   await logAudit(session.user.email, "oauth.authorization_code_issued", client.clientName);
   const target = new URL(pending.redirectUri);
   target.searchParams.set("code", code);

@@ -175,9 +175,19 @@ let adminSessions = [
   { reference: "preview-session-daniel", email: "daniel@karmancos.test", device: "Firefox en Linux", createdAt: yesterday, lastAccessedAt: now },
 ];
 
+let alerts = [{ id: "preview-alert", device: "Firefox en Linux", occurredAt: yesterday }];
+
+const accountActivity = [
+  { id: "own-1", action: "account.signed_in", subject: "", device: "Chrome en Windows", newDevice: false, occurredAt: now },
+  { id: "own-2", action: "consent.granted", subject: "Atlas Workspace", device: "Chrome en Windows", newDevice: false, occurredAt: now },
+  { id: "own-3", action: "account.signed_in", subject: "", device: "Firefox en Linux", newDevice: true, occurredAt: yesterday },
+  { id: "own-4", action: "account.details_changed", subject: "", device: "Safari en iPhone", newDevice: false, occurredAt: yesterday },
+  { id: "own-5", action: "account.mfa_enabled", subject: "", device: "Safari en iPhone", newDevice: false, occurredAt: yesterday },
+];
+
 let connectedApps = [
-  { id: "connected-atlas", name: "Atlas Workspace", domain: "atlas.example.test", homepageUrl: "", connectedAt: yesterday, scopes: ["openid", "profile", "email", "data"] },
-  { id: "connected-atelier", name: "Atelier Archive", domain: "atelier.example.test", homepageUrl: "", connectedAt: now, scopes: ["openid"] },
+  { id: "connected-atlas", name: "Atlas Workspace", domain: "atlas.example.test", url: "https://atlas.example.test", connectedAt: yesterday, lastUsedAt: now as string | null, scopes: ["openid", "profile", "email", "data"], declined: ["phone"] },
+  { id: "connected-atelier", name: "Atelier Archive", domain: "atelier.example.test", url: "", connectedAt: now, lastUsedAt: null, scopes: ["openid"], declined: [] as string[] },
 ];
 
 const activity = [
@@ -296,9 +306,10 @@ export async function handlePreviewRequest(path: string, init: PreviewRequestIni
   }
 
   if (pathname === "/api/account/security" && method === "GET") {
-    return { passkeys: passkeys.length, sessions: accountSessions.length, mfaEnabled: true, mfaRequired: true, recoveryCodesLeft: 8, passwordChangedAt: yesterday };
+    return { passkeys: passkeys.length, sessions: accountSessions.length, mfaEnabled: true, mfaRequired: true, recoveryCodesLeft: 8, passwordChangedAt: yesterday, alerts: isEmptyScenario() ? [] : alerts };
   }
-  if (pathname === "/api/account/activity" && method === "GET") return isEmptyScenario() ? [] : activity.filter((event) => event.action.startsWith("account."));
+  if (pathname.startsWith("/api/account/alerts/") && method === "DELETE") { alerts = alerts.filter((item) => !pathname.endsWith(item.id)); return undefined; }
+  if (pathname === "/api/account/activity" && method === "GET") return isEmptyScenario() ? [] : accountActivity;
   if (pathname === "/api/account/details" && method === "PUT") return { message: "Vista previa.", details: body };
   if (pathname === "/api/account/passkeys" && method === "GET") return isEmptyScenario() ? [] : passkeys;
   if (pathname.startsWith("/api/account/passkeys/") && method === "DELETE") { passkeys = passkeys.filter((item) => !pathname.endsWith(item.id)); return undefined; }
@@ -326,6 +337,12 @@ export async function handlePreviewRequest(path: string, init: PreviewRequestIni
     return isEmptyScenario() ? [] : connectedApps;
   }
   const connectedAppMatch = pathname.match(/^\/api\/account\/apps\/([^/]+)$/);
+  if (connectedAppMatch && method === "PATCH") {
+    const scopes = Array.isArray(body.scopes) ? body.scopes.map(String) : [];
+    connectedApps = connectedApps.map((app) => app.id !== decodeURIComponent(connectedAppMatch[1]) ? app
+      : { ...app, scopes: ["openid", ...scopes], declined: [...app.scopes, ...app.declined].filter((scope) => scope !== "openid" && !scopes.includes(scope)) });
+    return undefined;
+  }
   if (connectedAppMatch && method === "DELETE") {
     connectedApps = connectedApps.filter((app) => app.id !== decodeURIComponent(connectedAppMatch[1]));
     return undefined;

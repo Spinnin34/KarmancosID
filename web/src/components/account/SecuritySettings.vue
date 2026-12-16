@@ -9,24 +9,21 @@ import PasswordField from "@/components/auth/PasswordField.vue";
 import TwoFactorSetup from "@/components/auth/TwoFactorSetup.vue";
 import ResourceState from "@/components/shell/ResourceState.vue";
 import type { Account, SecuritySummary } from "./contracts";
-import { activityLabel } from "@/lib/activity";
 import { askToConfirm, notify, withIdentityCheck } from "@/lib/feedback";
 import { formatDate, formatRelative } from "@/lib/format";
 import { identityApi } from "@/lib/identity-api";
 import { createPasskey, passkeysSupported, wasDismissed, type PasskeySummary } from "@/lib/passkeys";
 import { useAction, useResource } from "@/lib/resource";
 
-interface Event { id: string; action: string; device: string; occurredAt: string }
-
 defineProps<{ account: Account }>();
 defineEmits<{ changed: [account: Account] }>();
 const { busy, run } = useAction();
 const supported = passkeysSupported();
 const { data, error, reload } = useResource(async () => {
-  const [summary, passkeys, activity] = await Promise.all([
-    identityApi<SecuritySummary>("/api/account/security"), identityApi<PasskeySummary[]>("/api/account/passkeys"), identityApi<Event[]>("/api/account/activity"),
+  const [summary, passkeys] = await Promise.all([
+    identityApi<SecuritySummary>("/api/account/security"), identityApi<PasskeySummary[]>("/api/account/passkeys"),
   ]);
-  return { summary, passkeys, activity };
+  return { summary, passkeys };
 });
 
 const renaming = ref<PasskeySummary | null>(null);
@@ -92,26 +89,16 @@ const changePassword = () => run("password", async () => {
 </script>
 
 <template>
-  <header class="page-head"><div><h1>Seguridad</h1><p>Elige cómo entras y revisa lo que ha pasado en tu cuenta.</p></div></header>
+  <header class="page-head"><div><h1>Acceso y contraseña</h1><p>Elige cómo entras en tu cuenta.</p></div></header>
   <ResourceState :ready="Boolean(data)" :error="error" @retry="reload">
     <div v-if="data" class="stack">
-      <section class="sheet" aria-labelledby="passkeys-title">
-        <div class="sheet-head">
-          <div><h2 id="passkeys-title">Llaves de acceso</h2><p>Entra con tu huella, tu cara o el PIN del dispositivo. No se pueden adivinar ni robar con una página falsa.</p></div>
-          <Button v-if="supported" :prefix-icon="Plus" :loading="busy === 'add'" @click="addPasskey">Crear llave</Button>
+      <section class="sheet" aria-labelledby="password-title">
+        <div class="sheet-head"><div><h2 id="password-title">Contraseña</h2></div></div>
+        <div class="row">
+          <LockKeyhole class="row-icon" :size="20" aria-hidden="true" />
+          <div class="row-main"><strong>Cambiada el {{ formatDate(data.summary.passwordChangedAt) }}</strong><small>Al cambiarla se cierra la sesión en todos tus dispositivos.</small></div>
+          <div class="row-actions"><Button variant="outline" color="secondary" @click="changingPassword = true">Cambiar contraseña</Button></div>
         </div>
-        <div v-for="passkey in data.passkeys" :key="passkey.id" class="row">
-          <KeyRound class="row-icon" :size="20" aria-hidden="true" />
-          <div class="row-main">
-            <strong>{{ passkey.name }}</strong>
-            <small>{{ passkey.lastUsedAt ? `Usada ${formatRelative(passkey.lastUsedAt)}` : "Sin usar todavía" }}. {{ passkey.synced ? "Se sincroniza entre tus dispositivos" : "Solo en este dispositivo" }}.</small>
-          </div>
-          <div class="row-actions">
-            <button class="icon-button" type="button" :aria-label="`Cambiar el nombre de ${passkey.name}`" @click="rename(passkey)"><Pencil :size="17" aria-hidden="true" /></button>
-            <button class="icon-button" type="button" :aria-label="`Eliminar ${passkey.name}`" :disabled="Boolean(busy)" @click="removePasskey(passkey)"><Trash2 :size="17" aria-hidden="true" /></button>
-          </div>
-        </div>
-        <div v-if="!data.passkeys.length" class="empty"><strong>Todavía no tienes llaves</strong><p>{{ supported ? "Se guarda en este dispositivo o en tu gestor de contraseñas." : "Este navegador no admite llaves de acceso. Prueba con una versión reciente." }}</p></div>
       </section>
 
       <section class="sheet" aria-labelledby="factor-title">
@@ -129,22 +116,23 @@ const changePassword = () => run("password", async () => {
         </div>
       </section>
 
-      <section class="sheet" aria-labelledby="password-title">
-        <div class="sheet-head"><div><h2 id="password-title">Contraseña</h2></div></div>
-        <div class="row">
-          <LockKeyhole class="row-icon" :size="20" aria-hidden="true" />
-          <div class="row-main"><strong>Cambiada el {{ formatDate(data.summary.passwordChangedAt) }}</strong><small>Al cambiarla se cierra la sesión en todos tus dispositivos.</small></div>
-          <div class="row-actions"><Button variant="outline" color="secondary" @click="changingPassword = true">Cambiar contraseña</Button></div>
+      <section class="sheet" aria-labelledby="passkeys-title">
+        <div class="sheet-head">
+          <div><h2 id="passkeys-title">Llaves de acceso</h2><p>Entra con tu huella, tu cara o el PIN del dispositivo. No se pueden adivinar ni robar con una página falsa.</p></div>
+          <Button v-if="supported" :prefix-icon="Plus" :loading="busy === 'add'" @click="addPasskey">Crear llave</Button>
         </div>
-      </section>
-
-      <section class="sheet" aria-labelledby="activity-title">
-        <div class="sheet-head"><div><h2 id="activity-title">Actividad reciente</h2><p>Si no reconoces algo, cambia la contraseña.</p></div></div>
-        <div v-for="event in data.activity" :key="event.id" class="row row--slim">
-          <div class="row-main"><strong>{{ activityLabel(event.action) }}</strong><small v-if="event.device">{{ event.device }}</small></div>
-          <time class="small muted" :datetime="event.occurredAt">{{ formatRelative(event.occurredAt) }}</time>
+        <div v-for="passkey in data.passkeys" :key="passkey.id" class="row">
+          <KeyRound class="row-icon" :size="20" aria-hidden="true" />
+          <div class="row-main">
+            <strong>{{ passkey.name }}</strong>
+            <small>{{ passkey.lastUsedAt ? `Usada ${formatRelative(passkey.lastUsedAt)}` : "Sin usar todavía" }}. {{ passkey.synced ? "Se sincroniza entre tus dispositivos" : "Solo en este dispositivo" }}.</small>
+          </div>
+          <div class="row-actions">
+            <button class="icon-button" type="button" :aria-label="`Cambiar el nombre de ${passkey.name}`" @click="rename(passkey)"><Pencil :size="17" aria-hidden="true" /></button>
+            <button class="icon-button" type="button" :aria-label="`Eliminar ${passkey.name}`" :disabled="Boolean(busy)" @click="removePasskey(passkey)"><Trash2 :size="17" aria-hidden="true" /></button>
+          </div>
         </div>
-        <div v-if="!data.activity.length" class="empty"><p>Aquí verás los inicios de sesión y los cambios de seguridad.</p></div>
+        <div v-if="!data.passkeys.length" class="empty"><strong>Todavía no tienes llaves</strong><p>{{ supported ? "Se guarda en este dispositivo o en tu gestor de contraseñas." : "Este navegador no admite llaves de acceso. Prueba con una versión reciente." }}</p></div>
       </section>
     </div>
   </ResourceState>

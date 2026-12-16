@@ -3,8 +3,8 @@
   const root = document.documentElement;
   try {
     const scheme = localStorage.getItem("karmancos-scheme");
-    if (scheme === "light" || scheme === "dark") root.dataset.scheme = scheme;
-  } catch { /* Storage can be blocked; the system preference applies. */ }
+    if (scheme === "light" || scheme === "system") root.dataset.scheme = scheme;
+  } catch { /* Storage can be blocked; the dark default applies. */ }
   if (root.dataset.previewAllowed !== "true") return;
   try {
     if (new URLSearchParams(location.search).get("preview") === "1") sessionStorage.setItem("karmancos-id-preview", "1");

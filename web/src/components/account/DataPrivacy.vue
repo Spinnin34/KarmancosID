@@ -65,7 +65,8 @@ const deleteAccount = () => run("delete", async () => {
         <div v-if="data && !data.length" class="empty"><strong>Ninguna aplicación ha guardado datos</strong><p>Si un servicio guarda algo en tu cuenta, podrás verlo, dejar de compartirlo o borrarlo aquí.</p></div>
       </section>
 
-      <section class="sheet" aria-label="Tu cuenta">
+      <section class="sheet" aria-labelledby="copy-title">
+        <div class="sheet-head"><h2 id="copy-title">Tu cuenta</h2></div>
         <div class="row">
           <Download class="row-icon" :size="20" aria-hidden="true" />
           <div class="row-main"><strong>Descargar una copia</strong><small>Tu perfil, aplicaciones, datos guardados y actividad, en un archivo JSON.</small></div>

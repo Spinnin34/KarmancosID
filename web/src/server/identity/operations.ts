@@ -12,6 +12,24 @@ export async function logAudit(actorEmail: string, action: string, subject: stri
   });
 }
 
+export const SIGN_IN_ACTIONS = ["account.created", "account.signed_in", "account.signed_in_passkey", "account.mfa_recovery_code_used", "account.mfa_enabled"];
+
+/** Records a completed sign-in and marks it when the account has history, but none of it from this kind of device. */
+export async function logSignIn(actorEmail: string, action: string, request: Request) {
+  const { collections } = await getStore();
+  const history = { actorEmail: normalizeEmail(actorEmail), action: { $in: SIGN_IN_ACTIONS } };
+  const device = describeDevice(request.headers.get("user-agent"));
+  // Events saved before devices were recorded say nothing, so they never turn a familiar device into a new one.
+  const [seen, known] = await Promise.all([
+    collections.audit.findOne({ ...history, device }, { projection: { _id: 1 } }),
+    collections.audit.findOne({ ...history, device: { $exists: true } }, { projection: { _id: 1 } }),
+  ]);
+  await collections.audit.insertOne({
+    _id: randomUUID(), actorEmail: history.actorEmail, action, subject: history.actorEmail, occurredAt: new Date(), device,
+    ...(known && !seen ? { newDevice: true } : {}),
+  });
+}
+
 export async function consumeRateLimit(request: Request, kind: string, subject: string, limit: number, windowMs: number, options: { perIp?: boolean } = {}) {
   const { collections } = await getStore();
   const now = new Date();

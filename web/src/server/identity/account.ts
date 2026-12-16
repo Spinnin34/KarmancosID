@@ -9,9 +9,11 @@ import { consumeRateLimit, describeDevice, logAudit } from "./operations";
 import { pictureUrl, updateUserIdentity, userResponse } from "./user-repository";
 import { empty, json, readFormData, readJson, requireString } from "./http";
 import { normalizeEmail, normalizeIdentifier, sessionReference, sha256, validateIdentity } from "./security";
-import { HttpError, type IdentityUser } from "./types";
+import { HttpError, type IdentityUser, type OAuthClient } from "./types";
 import { hashPassword, verifyPassword } from "./password";
 import { passwordProblem } from "./password-policy";
+
+const ALERT_WINDOW_MS = 30 * 24 * 60 * 60_000;
 
 export async function accountEndpoint(request: Request, path: string): Promise<Response | null> {
   if (path !== "/api/account" && !path.startsWith("/api/account/")) return null;
@@ -112,21 +114,35 @@ export async function accountEndpoint(request: Request, path: string): Promise<R
   }
 
   if (path === "/api/account/security" && method === "GET") {
-    const [passkeys, sessions] = await Promise.all([
+    const device = describeDevice(request.headers.get("user-agent"));
+    const [passkeys, sessions, alerts] = await Promise.all([
       collections.passkeys.countDocuments({ userId: user._id }),
       collections.sessions.countDocuments({ email: normalizeEmail(user.email), ...activeSessionFilter() }),
+      // The person in front of this device does not need to be warned about it.
+      collections.audit.find({
+        actorEmail: normalizeEmail(user.email), newDevice: true, device: { $ne: device }, occurredAt: { $gt: new Date(Date.now() - ALERT_WINDOW_MS) },
+      }).sort({ occurredAt: -1 }).limit(5).toArray(),
     ]);
     return json({
+      alerts: alerts.map((event) => ({ id: event._id, device: event.device ?? "", occurredAt: event.occurredAt })),
       passkeys, sessions, mfaEnabled: Boolean(user.mfaEnabledAt), mfaRequired: user.role === "ADMIN",
       recoveryCodesLeft: user.mfaRecoveryCodeHashes?.length ?? 0, passwordChangedAt: user.passwordChangedAt ?? user.createdAt,
     });
   }
 
+  const alertMatch = path.match(/^\/api\/account\/alerts\/([a-f0-9-]{36})$/);
+  if (alertMatch && method === "DELETE") {
+    const result = await collections.audit.updateOne({ _id: alertMatch[1], actorEmail: normalizeEmail(user.email) }, { $unset: { newDevice: "" } });
+    if (!result.matchedCount) throw new HttpError(404, "Ese aviso ya no existe.");
+    return empty();
+  }
+
   if (path === "/api/account/activity" && method === "GET") {
     const events = await collections.audit.find({ actorEmail: normalizeEmail(user.email), action: /^(account|session|sessions|consent)\./ })
-      .sort({ occurredAt: -1 }).limit(30).toArray();
+      .sort({ occurredAt: -1 }).limit(100).toArray();
     return json(events.map((event) => ({
-      id: event._id, action: event.action, subject: event.action?.startsWith("consent.") ? event.subject : "", device: event.device ?? "", occurredAt: event.occurredAt,
+      id: event._id, action: event.action, subject: event.action?.startsWith("consent.") ? event.subject : "", device: event.device ?? "",
+      newDevice: Boolean(event.newDevice), occurredAt: event.occurredAt,
     })));
   }
 
@@ -148,19 +164,44 @@ export async function accountEndpoint(request: Request, path: string): Promise<R
       const client = byId.get(String(doc.registeredClientId));
       return client ? [{
         id: client._id, name: client.clientName, homepageUrl: client.homepageUrl ?? "", connectedAt: doc.createdAt ?? null,
-        domain: hostname(client.redirectUris?.[0]), scopes: (doc.authorities ?? []).map((item) => item.replace(/^SCOPE_/, "")),
+        domain: hostname(client.redirectUris?.[0]), url: appAddress(client), lastUsedAt: doc.lastUsedAt ?? null,
+        scopes: grantedScopes(doc), declined: (doc.declined ?? []).filter((scope) => client.scopes.includes(scope)),
       }] : [];
     }));
   }
 
   const appMatch = path.match(/^\/api\/account\/apps\/([^/]+)$/);
+  if (appMatch && method === "PATCH") {
+    const registeredClientId = decodeURIComponent(appMatch[1]);
+    const consent = await collections.consents.findOne({ registeredClientId, principalName: normalizeEmail(user.email) });
+    const client = consent ? await collections.clients.findOne({ _id: registeredClientId }) : null;
+    if (!consent || !client) throw new HttpError(404, "No existe un permiso para esa aplicación.");
+    const { scopes } = await readJson(request);
+    const before = grantedScopes(consent);
+    // Only permissions the app asked for at some point: nobody can be granted something it never requested.
+    const asked = new Set([...before, ...(consent.declined ?? [])].filter((scope) => client.scopes.includes(scope)));
+    if (!Array.isArray(scopes) || !scopes.every((scope): scope is string => typeof scope === "string" && asked.has(scope))) {
+      throw new HttpError(400, "Revisa los permisos elegidos.");
+    }
+    const granted = [...new Set(["openid", ...scopes])];
+    await collections.consents.updateOne({ _id: consent._id }, { $set: {
+      authorities: granted.map((scope) => `SCOPE_${scope}`), declined: [...asked].filter((scope) => !granted.includes(scope)), updatedAt: new Date(),
+    } });
+    // Tokens carry the permissions they were issued with, so taking one away has to end them.
+    if (before.some((scope) => !granted.includes(scope))) {
+      await collections.authorizations.deleteMany({ registeredClientId, principalName: normalizeEmail(user.email) });
+    }
+    await logAudit(user.email, "consent.changed", client.clientName, request);
+    return empty();
+  }
   if (appMatch && method === "DELETE") {
     const clientId = decodeURIComponent(appMatch[1]);
     const consent = await collections.consents.findOne({ registeredClientId: clientId, principalName: normalizeEmail(context.user.email) });
     if (!consent) throw new HttpError(404, "No existe un permiso para esa aplicación.");
     await removeGrantForClientAndPrincipal(clientId, context.user.email);
     await notifyClientOfUserLogout(context.user, clientId);
-    await logAudit(context.user.email, "consent.revoked", clientId);
+    const client = await collections.clients.findOne({ _id: clientId }, { projection: { clientName: 1 } });
+    await logAudit(context.user.email, "consent.revoked", client?.clientName ?? "", request);
     return empty();
   }
 
@@ -297,6 +338,17 @@ async function clientNames(ids: string[]): Promise<Map<string, string>> {
   const { collections } = await getStore();
   const clients = await collections.clients.find({ _id: { $in: [...new Set(ids)] } }, { projection: { clientName: 1 } }).toArray();
   return new Map(clients.map((client) => [client._id, client.clientName]));
+}
+
+const grantedScopes = (consent: { authorities?: string[] }) => (consent.authorities ?? []).map((item) => item.replace(/^SCOPE_/, ""));
+
+/** Where the app can be opened from the account: the page it declared or, failing that, its own site. */
+function appAddress(client: OAuthClient): string {
+  if (client.homepageUrl) return client.homepageUrl;
+  try {
+    const url = new URL(client.redirectUris[0] ?? "");
+    return url.protocol === "https:" ? url.origin : "";
+  } catch { return ""; }
 }
 
 function hostname(uri: string | undefined): string {

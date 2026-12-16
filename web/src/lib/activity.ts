@@ -24,6 +24,7 @@ const labels: Record<string, string> = {
   "session.revoked": "Sesión cerrada a distancia",
   "sessions.others_revoked": "Otras sesiones cerradas",
   "consent.granted": "Acceso concedido a una aplicación",
+  "consent.changed": "Permisos de una aplicación cambiados",
   "consent.revoked": "Acceso retirado a una aplicación",
   "oauth.authorization_code_issued": "Entrada en una aplicación",
   "oauth.refresh_token_reuse_blocked": "Uso sospechoso de un token bloqueado",

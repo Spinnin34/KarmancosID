@@ -64,7 +64,7 @@ const removePicture = () => run("picture", async () => {
 
 <template>
   <header class="page-head"><div><h1>Información personal</h1><p>Las aplicaciones solo ven los datos que les permites al conectarte.</p></div></header>
-  <div class="stack">
+  <div class="stack stack--split">
     <section class="sheet" aria-labelledby="profile-title">
       <div class="sheet-head"><div><h2 id="profile-title">Nombre y acceso</h2></div></div>
       <div class="photo">

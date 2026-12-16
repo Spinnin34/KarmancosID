@@ -21,6 +21,8 @@ type IdentityDocument = {
   email?: string;
   expiresAt?: Date;
   issuedBy?: string;
+  lastUsedAt?: Date;
+  newDevice?: boolean;
   kind?: string;
   lastAccessedAt?: Date;
   name?: string;

@@ -1,6 +1,6 @@
 import { authorizationPath, isAuthorizationRequestCurrent } from "./auth-flow";
 import { json } from "./http";
-import { logAudit } from "./operations";
+import { logSignIn } from "./operations";
 import { addSessionCookies, needsSecondFactor, rotateSession, type SessionContext } from "./session";
 import type { AuthenticationMethod, IdentityUser } from "./types";
 
@@ -35,6 +35,6 @@ export async function completeSignIn(
       : json({ requiresMfaSetup: true, next: "/configurar-2fa" }, 200, headers);
   }
 
-  await logAudit(user.email, options.audit ?? "account.signed_in", user.email, request);
+  await logSignIn(user.email, options.audit ?? "account.signed_in", request);
   return json({ ...options.extra, next: destinationFor(next, user) }, options.status ?? 200, headers);
 }

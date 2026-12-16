@@ -41,12 +41,14 @@ type RequestOptions = {
   method?: string;
   body?: Record<string, unknown> | URLSearchParams;
   origin?: string;
+  userAgent?: string;
 };
 
 async function call(jar: CookieJar, path: string, options: RequestOptions = {}) {
   const method = options.method ?? "GET";
   const headers = new Headers();
   if (jar.size) headers.set("cookie", [...jar].map(([name, value]) => `${name}=${value}`).join("; "));
+  if (options.userAgent) headers.set("user-agent", options.userAgent);
   if (options.origin) headers.set("origin", options.origin);
   else if (!new Set(["GET", "HEAD"]).has(method)) headers.set("origin", issuerOrigin);
   if (options.body instanceof URLSearchParams) {
@@ -618,4 +620,54 @@ test("a migrated identity keeps its subject after the keys change and the app ed
     delete process.env.KARMANCOS_CONTINUITY;
     delete process.env.KARMANCOS_MIGRATION_KEY_B64;
   }
+});
+
+test("a sign-in from an unfamiliar device raises one alert until its owner recognises it", async () => {
+  const phone = "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605 Version/19.0 Mobile/15E148 Safari/604.1";
+  const laptop = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537 Chrome/140.0 Safari/537";
+  const person = await signUp("aviso");
+  const { collections } = await getStore();
+  await collections.audit.updateMany({ actorEmail: person.user.email }, { $set: { device: "Chrome en Windows" } });
+  const signIn = async (userAgent: string) => {
+    const jar: CookieJar = new Map();
+    await initializeCsrf(jar);
+    assert.equal((await call(jar, "/api/auth/login", { method: "POST", userAgent, body: { identifier: person.username, password: person.password } })).status, 200);
+    return jar;
+  };
+  const alerts = async (jar: CookieJar, userAgent: string) =>
+    (await json(await call(jar, "/api/account/security", { userAgent }))).alerts as { id: string; device: string }[];
+
+  const onLaptop = await signIn(laptop);
+  assert.equal((await alerts(onLaptop, laptop)).length, 0);
+  const onPhone = await signIn(phone);
+  await signIn(phone);
+  assert.equal((await alerts(onPhone, phone)).length, 0);
+  const [alert, ...others] = await alerts(onLaptop, laptop);
+  assert.equal(alert?.device, "Safari en iPhone");
+  assert.equal(others.length, 0);
+
+  const stranger = await signUp("ajena");
+  assert.equal((await call(stranger.jar, `/api/account/alerts/${alert.id}`, { method: "DELETE" })).status, 404);
+  assert.equal((await call(onLaptop, `/api/account/alerts/${alert.id}`, { method: "DELETE" })).status, 204);
+  assert.equal((await alerts(onLaptop, laptop)).length, 0);
+});
+
+test("permissions of a connected app can be changed, and taking one away ends its tokens", async () => {
+  const { client } = await createTestClient();
+  const person = await signUp("permisos");
+  await tokensFor(person.jar, client, "openid profile email", "openid profile");
+  const { collections } = await getStore();
+  const path = `/api/account/apps/${client._id}`;
+  const app = async () => (await (await call(person.jar, "/api/account/apps")).json() as { scopes: string[]; declined: string[]; lastUsedAt: string }[])[0];
+  const change = async (scopes: string[]) => (await call(person.jar, path, { method: "PATCH", body: { scopes } })).status;
+  const tokens = () => collections.authorizations.countDocuments({ registeredClientId: client._id, userId: person.user._id });
+
+  assert.deepEqual((await app())?.declined, ["email"]);
+  assert.ok((await app())?.lastUsedAt);
+  assert.equal(await change(["profile", "phone"]), 400, "the app never asked for the phone");
+  assert.equal(await change(["profile", "email"]), 204);
+  assert.ok(await tokens() > 0);
+  assert.equal(await change(["email"]), 204);
+  assert.equal(await tokens(), 0);
+  assert.deepEqual([...(await app())?.scopes ?? []].sort(), ["email", "openid"]);
 });

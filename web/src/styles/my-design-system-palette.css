@@ -1,27 +1,29 @@
-/* Karmancos palette. `light-dark()` follows `color-scheme`, which public/scheme.js sets from the person's choice. */
-html[data-palette="my-design-system"] { color-scheme: light dark; }
+/* Karmancos palette: black first, one red. `light-dark()` follows `color-scheme`, which public/scheme.js sets. */
+html[data-palette="my-design-system"] { color-scheme: dark; }
 html[data-palette="my-design-system"][data-scheme="light"] { color-scheme: light; }
-html[data-palette="my-design-system"][data-scheme="dark"] { color-scheme: dark; }
+html[data-palette="my-design-system"][data-scheme="system"] { color-scheme: light dark; }
 [data-palette="my-design-system"] {
-  --balsa-color-background: light-dark(#f6f7f9, #0f1114);
-  --balsa-color-foreground: light-dark(#15181d, #f1f3f6);
-  --balsa-color-surface: light-dark(#ffffff, #171a1f);
-  --balsa-color-surface-elevated: light-dark(#ffffff, #1c2026);
-  --balsa-color-muted: light-dark(#eef0f3, #242930);
-  --balsa-color-muted-foreground: light-dark(#59626e, #a4adb9);
-  --balsa-color-primary: light-dark(#d12a40, #de3a4e);
+  --balsa-color-background: light-dark(#f5f4f4, #050506);
+  --balsa-color-foreground: light-dark(#121011, #f5f3f3);
+  --balsa-color-surface: light-dark(#ffffff, #0d0d0f);
+  --balsa-color-surface-elevated: light-dark(#ffffff, #131316);
+  --balsa-color-muted: light-dark(#eeecec, #1a191c);
+  --balsa-color-muted-foreground: light-dark(#625c5e, #a39ea1);
+  --balsa-color-primary: light-dark(#d0132d, #d9152f);
   --balsa-color-primary-foreground: #ffffff;
-  --balsa-color-primary-hover: light-dark(#b82135, #e94d60);
-  --balsa-color-primary-active: light-dark(#a31b2e, #c93145);
-  --balsa-color-secondary: light-dark(#4b5460, #b3bcc7);
-  --balsa-color-accent: light-dark(#c9283d, #ff7a87);
-  --balsa-color-destructive: light-dark(#b42318, #ff8f85);
-  --balsa-color-success: light-dark(#18703f, #7fd6a2);
-  --balsa-color-warning: light-dark(#8a5200, #f0c268);
+  --balsa-color-primary-hover: light-dark(#b00e25, #c01028);
+  --balsa-color-primary-active: light-dark(#940b1e, #a30c20);
+  --balsa-color-secondary: light-dark(#544e50, #b8b3b5);
+  --balsa-color-accent: light-dark(#c51029, #ff5c6e);
+  --balsa-color-destructive: light-dark(#b3261e, #ff8c78);
+  --balsa-color-success: light-dark(#18703f, #74d39b);
+  --balsa-color-warning: light-dark(#8a5200, #f0bd62);
   --balsa-color-info: light-dark(#2557b3, #9dbdf5);
-  --balsa-color-border: light-dark(#e1e4e9, #2a3038);
-  --balsa-color-border-strong: light-dark(#c6ccd4, #3d454f);
-  --balsa-color-input: light-dark(#ffffff, #12151a);
-  --balsa-color-input-border: light-dark(#8b95a1, #616b77);
-  --balsa-color-focus-ring: light-dark(#d12a40, #ff7a87);
+  --balsa-color-selected: light-dark(#eeecec, #242327);
+  --balsa-color-selected-foreground: light-dark(#121011, #f5f3f3);
+  --balsa-color-border: light-dark(#e3dfe0, #212023);
+  --balsa-color-border-strong: light-dark(#c9c3c5, #3a373c);
+  --balsa-color-input: light-dark(#ffffff, #08080a);
+  --balsa-color-input-border: light-dark(#948c8f, #656067);
+  --balsa-color-focus-ring: light-dark(#d0132d, #ff5c6e);
 }
