@@ -94,7 +94,7 @@ test("an expired administrator MFA setup automatically issues a fresh QR", async
 test("developer information continues to expose the OAuth/OIDC integration flow", async ({ page }) => {
   await page.goto("/desarrolladores");
   await expect(page.getByRole("heading", { name: "Una identidad segura para tu producto." })).toBeVisible();
-  await expect(page.getByText("Authorization Code con PKCE `S256`")).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: /^Authorization Code con PKCE\s+S256$/ })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Solicitar acceso" })).toBeVisible();
 });
 
