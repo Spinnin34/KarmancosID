@@ -43,7 +43,8 @@ test("TOTP secrets use authenticated encryption", () => {
     const encrypted = encryptTotpSecret(sha1Secret);
     assert.equal(decryptTotpSecret(encrypted), sha1Secret);
     const [iv, tag, ciphertext] = encrypted.split(".");
-    const tampered = `${iv}.${tag}.${ciphertext.slice(0, -1)}${ciphertext.endsWith("A") ? "B" : "A"}`;
+    // The last characters can carry unused bits, so the change goes at the start.
+    const tampered = `${iv}.${tag}.${ciphertext.startsWith("A") ? "B" : "A"}${ciphertext.slice(1)}`;
     assert.throws(() => decryptTotpSecret(tampered));
   } finally {
     if (previous === undefined) delete process.env.KARMANCOS_MFA_ENCRYPTION_KEY_B64;

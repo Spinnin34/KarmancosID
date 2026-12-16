@@ -22,5 +22,8 @@ export function authorizationPath(request: AuthorizationRequest): string {
     code_challenge_method: request.codeChallengeMethod,
   });
   if (request.nonce) params.set("nonce", request.nonce);
+  if (request.display) params.set("display", request.display);
+  if (request.maxAge !== undefined) params.set("max_age", String(request.maxAge));
+  if (request.forceConsent) params.set("prompt", "consent");
   return `/oauth2/authorize?${params.toString()}`;
 }

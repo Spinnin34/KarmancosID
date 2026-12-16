@@ -37,6 +37,20 @@ El cierre iniciado desde un cliente pide confirmación y protege el envío con C
 
 Si una persona pierde acceso, la administración verifica su identidad fuera del producto, inicia sesión con TOTP y le entrega un código de recuperación de un solo uso, limitado a 30 minutos. Karmancos ID solo guarda el hash del código; la administración nunca consulta ni establece contraseñas. El restablecimiento revoca sesiones y autorizaciones anteriores.
 
+## Llaves de acceso y sesiones
+
+Las llaves de acceso (WebAuthn) quedan ligadas al dominio del emisor y exigen verificación de la persona, por lo que cuentan como dos factores. El reto se guarda en la sesión, se consume una vez y caduca a los cinco minutos. La cookie de sesión solo existe en el navegador: MongoDB guarda su hash. Los cambios delicados (llaves, dos pasos, correo, usuario, copia de datos y borrado) piden volver a identificarse si han pasado más de 15 minutos; la API responde `403` con el código `reauthentication_required`.
+
+## Ventana de inicio de sesión
+
+El SDK abre `/oauth2/authorize?display=popup` en una ventana de 460 px. Las páginas de acceso y permiso usan el mismo diseño como página completa o como ventana. La respuesta vuelve a la URL de retorno de la aplicación, que la entrega por `BroadcastChannel` y `postMessage` dentro de su propio origen. Por eso `Cross-Origin-Opener-Policy` solo se aplica a `/cuenta` y `/admin`.
+
+`prompt` admite `none`, `login`, `consent` y `select_account`; también se respetan `max_age` y `login_hint`. Las respuestas incluyen `iss` (RFC 9207).
+
+## Datos en la cuenta
+
+Con el permiso `data`, una aplicación guarda valores JSON en la cuenta (`/api/v1/data`), hasta 64 KB por valor, 200 valores y 1 MB por aplicación y persona. Se cifran con AES-256-GCM. Un valor es privado salvo que la aplicación lo marque como `shared`; solo entonces pueden leerlo otras que tengan `data.shared` (`/api/v1/shared`). La persona ve cada dato en su cuenta y puede dejar de compartirlo o borrarlo.
+
 ## OAuth 2.0 / OpenID Connect
 
 El proveedor expone Authorization Code, PKCE S256, callbacks exactos, `state`, `nonce`, scopes y subjects pairwise. Los clientes públicos no usan secreto ni reciben refresh token. Los clientes confidenciales deben proteger el secreto en su servidor. El SDK comprueba firma y claims del ID token antes de devolver la identidad.
@@ -44,6 +58,8 @@ El proveedor expone Authorization Code, PKCE S256, callbacks exactos, `state`, `
 Con el scope `profile`, los tokens OIDC y UserInfo incluyen `role: "ADMIN"` para cuentas administradoras; las demás cuentas no reciben ese claim. Karmancos ID exige MFA a las cuentas administradoras antes de autorizar el cliente. Los cambios de rol revocan el acceso OIDC y notifican a los clientes que registraron el cierre de sesión back-channel.
 
 Los identificadores `sub` no contienen el correo y dependen del HMAC estable. Mantén el issuer, las claves de firma y el HMAC al migrar; cualquier rotación debe planear la continuidad de identidades y tokens.
+
+Cada cliente declara qué permisos puede pedir. Editar sus direcciones no cambia los `sub`: el sector queda fijado al crearlo.
 
 ## Operación
 

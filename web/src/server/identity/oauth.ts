@@ -1,18 +1,21 @@
 import { createHash } from "node:crypto";
 import { decodeJwt } from "jose";
 import { randomToken, sha256, getIssuer, signAccessToken, signIdToken, signingJwks, verifyAccessToken, verifyIdTokenHint, normalizeEmail, secureEqual } from "./security";
+import { authenticateAccessToken, corsHeaders } from "./access-token";
 import { isAuthorizationRequestCurrent } from "./auth-flow";
+import { detailClaims, identityClaims } from "./claims";
 import { getStore } from "./storage";
-import { addSessionCookies, clearAuthCookies, loadSession, requireAuthenticated, requireCsrf, saveSession } from "./session";
+import { addSessionCookies, clearAuthCookies, lastAuthentication, loadSession, needsSecondFactor, requireAuthenticated, requireCsrf, saveSession } from "./session";
 import { compareClientSecret, consentId, getClientByClientId } from "./client-repository";
 import { logAudit } from "./operations";
 import { logoutIdentitySession } from "./logout";
-import { pictureUrl } from "./user-repository";
 import { empty, json, readForm } from "./http";
 import { HttpError, type AuthorizationRequest, type IdentityUser, type OAuthClient } from "./types";
 
 const AUTH_CODE_SECONDS = 5 * 60;
 const ACCESS_TOKEN_SECONDS = 5 * 60;
+const CONSUMED_REFRESH_TOKEN_MS = 30 * 24 * 60 * 60_000;
+const REFRESH_RETRY_GRACE_MS = 30_000;
 
 export async function oauthEndpoint(request: Request, path: string): Promise<Response | null> {
   const method = request.method.toUpperCase();
@@ -27,7 +30,7 @@ export async function oauthEndpoint(request: Request, path: string): Promise<Res
       "Access-Control-Allow-Methods": "GET",
     });
   }
-  if (["/oauth2/token", "/oauth2/revoke", "/oauth2/introspect"].includes(path) && method === "OPTIONS") return tokenPreflight(request);
+  if (method === "OPTIONS" && (["/oauth2/token", "/oauth2/revoke", "/oauth2/introspect", "/userinfo"].includes(path) || path.startsWith("/api/v1/"))) return preflight(request);
   if (path === "/oauth2/token" && method === "POST") return token(request);
   if (path === "/oauth2/revoke" && method === "POST") return revoke(request);
   if (path === "/oauth2/introspect" && method === "POST") return introspect(request);
@@ -47,12 +50,19 @@ async function authorize(request: Request): Promise<Response> {
   const nonce = params.get("nonce") || undefined;
   const codeChallenge = params.get("code_challenge") || "";
   const challengeMethod = params.get("code_challenge_method") || "";
+  const prompt = (params.get("prompt") || "").split(/\s+/).filter(Boolean);
+  const maxAge = params.has("max_age") ? Number(params.get("max_age")) : undefined;
+  const loginHint = params.get("login_hint")?.trim().slice(0, 320);
 
   const client = await getClientByClientId(clientId);
   if (!client) return localError("invalid_request", "No se reconoce el servicio que solicita acceso.");
   if (!client.redirectUris.includes(redirectUri)) return localError("invalid_request", "La URL de retorno no está registrada para este servicio.");
+  if (state.length > 2048 || (nonce?.length ?? 0) > 1024) return localError("invalid_request", "La solicitud de acceso es demasiado larga.");
   if (responseType !== "code") return oauthRedirectError(redirectUri, "unsupported_response_type", state);
-  if (!state || !scopes.includes("openid") || scopes.some((scope) => !client.scopes.includes(scope))) {
+  if (!state || (prompt.includes("none") && prompt.length > 1) || (maxAge !== undefined && (!Number.isInteger(maxAge) || maxAge < 0))) {
+    return oauthRedirectError(redirectUri, "invalid_request", state);
+  }
+  if (!scopes.includes("openid") || scopes.some((scope) => !client.scopes.includes(scope))) {
     return oauthRedirectError(redirectUri, "invalid_scope", state);
   }
   if (challengeMethod !== "S256" || !/^[A-Za-z0-9_-]{43,128}$/.test(codeChallenge)) {
@@ -62,39 +72,42 @@ async function authorize(request: Request): Promise<Response> {
   const pending: AuthorizationRequest = {
     clientId, redirectUri, responseType: "code", scopes, state, codeChallenge,
     codeChallengeMethod: "S256", createdAt: Date.now(), ...(nonce ? { nonce } : {}),
+    ...(params.get("display") === "popup" ? { display: "popup" as const } : {}),
+    ...(maxAge !== undefined ? { maxAge } : {}),
+    ...(loginHint ? { loginHint } : {}),
+    ...(prompt.includes("login") ? { forceLogin: true } : {}),
+    ...(prompt.includes("consent") ? { forceConsent: true } : {}),
   };
   const session = await loadSession(request, true);
   if (!session) throw new Error("Could not create identity session.");
   session.session.requestedAuthorization = pending;
 
-  const prompt = (params.get("prompt") || "").split(/\s+/).filter(Boolean);
-  if (!session.user || (session.user.role === "ADMIN" && !session.session.mfaVerifiedAt)) {
+  const signedIn = session.user && (!needsSecondFactor(session.user) || session.session.mfaVerifiedAt);
+  const tooOld = maxAge !== undefined && Date.now() - lastAuthentication(session.session).getTime() > maxAge * 1000;
+  if (!signedIn || tooOld || prompt.includes("login") || prompt.includes("select_account")) {
     if (prompt.includes("none")) return oauthRedirectError(redirectUri, "login_required", state);
+    if (tooOld) pending.forceLogin = true;
     await saveSession(session);
     const headers = new Headers();
     addSessionCookies(headers, session);
     return new Response(null, { status: 302, headers: addLocation(headers, "/login") });
   }
-
-  if (prompt.includes("login")) {
-    const headers = new Headers();
-    addSessionCookies(headers, session);
-    await saveSession(session);
-    return new Response(null, { status: 302, headers: addLocation(headers, "/login") });
-  }
+  if (!session.user) throw new HttpError(401, "Inicia sesión para continuar.");
 
   const consent = await existingConsent(client._id, session.user.email);
-  const hasConsent = consent && scopes.every((scope) => consent.includes(scope));
-  if ((client.requireAuthorizationConsent && !hasConsent) || prompt.includes("consent")) {
+  // Permissions the person turned down count as answered: asking on every sign-in would only wear them out.
+  const answered = scopes.every((scope) => consent.granted.includes(scope) || consent.declined.includes(scope));
+  if ((client.requireAuthorizationConsent && !answered) || prompt.includes("consent")) {
     if (prompt.includes("none")) return oauthRedirectError(redirectUri, "consent_required", state);
     await saveSession(session);
-    const query = new URLSearchParams({ client_id: clientId, state, scope: scopes.join(" ") });
+    const query = new URLSearchParams({ client_id: clientId, state, scope: scopes.join(" "), ...(pending.display ? { display: pending.display } : {}) });
     const headers = new Headers();
     addSessionCookies(headers, session);
     return new Response(null, { status: 302, headers: addLocation(headers, `/consent?${query.toString()}`) });
   }
 
-  return issueCode(session, client, pending, scopes);
+  return issueCode(session, client, pending, client.requireAuthorizationConsent
+    ? scopes.filter((scope) => consent.granted.includes(scope)) : scopes);
 }
 
 async function acceptConsent(request: Request): Promise<Response> {
@@ -106,21 +119,32 @@ async function acceptConsent(request: Request): Promise<Response> {
   const pending = session.session.requestedAuthorization;
   if (!isAuthorizationRequestCurrent(pending)) throw new HttpError(400, "La solicitud de acceso ha caducado. Vuelve al servicio e inténtalo otra vez.");
   if (form.get("client_id") !== pending.clientId || form.get("state") !== pending.state) throw new HttpError(400, "La solicitud de acceso no coincide.");
+  if (form.get("decision") === "deny") {
+    delete session.session.requestedAuthorization;
+    await saveSession(session);
+    return oauthRedirectError(pending.redirectUri, "access_denied", pending.state);
+  }
   const selectedScopes = [...new Set(form.getAll("scope").flatMap((value) => value.split(/\s+/)).filter(Boolean))];
   if (!selectedScopes.includes("openid") || selectedScopes.some((scope) => !pending.scopes.includes(scope))) throw new HttpError(400, "Los permisos seleccionados no coinciden con la solicitud.");
   const client = await getClientByClientId(pending.clientId);
   if (!client) throw new HttpError(400, "No se reconoce el servicio que solicita acceso.");
   const { collections } = await getStore();
+  // Keep earlier answers about permissions this request did not mention.
+  const previous = await existingConsent(client._id, session.user.email);
+  const unasked = (scope: string) => !pending.scopes.includes(scope);
+  const granted = [...previous.granted.filter(unasked), ...selectedScopes];
+  const declined = [...previous.declined.filter(unasked), ...pending.scopes.filter((scope) => !selectedScopes.includes(scope))];
   await collections.consents.updateOne(
     { _id: consentId(client._id, session.user.email) },
     { $set: {
       registeredClientId: client._id,
       principalName: normalizeEmail(session.user.email),
-      authorities: selectedScopes.map((scope) => `SCOPE_${scope}`),
-    } },
+      authorities: granted.map((scope) => `SCOPE_${scope}`),
+      declined, updatedAt: new Date(),
+    }, $setOnInsert: { createdAt: new Date() } },
     { upsert: true },
   );
-  await logAudit(session.user.email, "consent.granted", client.clientName);
+  await logAudit(session.user.email, "consent.granted", client.clientName, request);
   return issueCode(session, client, pending, selectedScopes);
 }
 
@@ -132,7 +156,8 @@ async function issueCode(session: NonNullable<Awaited<ReturnType<typeof loadSess
   await collections.authorizations.insertOne({
     _id: sha256(code), kind: "authorization_code", clientId: client.clientId, registeredClientId: client._id,
     principalName: normalizeEmail(session.user.email), userId: session.user._id, redirectUri: pending.redirectUri,
-    scopes, codeChallenge: pending.codeChallenge, nonce: pending.nonce, createdAt: now,
+    scopes, codeChallenge: pending.codeChallenge, nonce: pending.nonce, createdAt: now, grantId: randomToken(16),
+    authTime: lastAuthentication(session.session), amr: session.session.authenticationMethods ?? [],
     expiresAt: new Date(now.getTime() + AUTH_CODE_SECONDS * 1000),
   });
   delete session.session.requestedAuthorization;
@@ -141,23 +166,26 @@ async function issueCode(session: NonNullable<Awaited<ReturnType<typeof loadSess
   const target = new URL(pending.redirectUri);
   target.searchParams.set("code", code);
   target.searchParams.set("state", pending.state);
+  target.searchParams.set("iss", getIssuer());
   const headers = new Headers();
   addSessionCookies(headers, session);
   return new Response(null, { status: 302, headers: addLocation(headers, target.toString()) });
 }
 
-async function existingConsent(registeredClientId: string, email: string): Promise<string[] | null> {
+async function existingConsent(registeredClientId: string, email: string): Promise<{ granted: string[]; declined: string[] }> {
   const { collections } = await getStore();
   const doc = await collections.consents.findOne({ _id: consentId(registeredClientId, email) });
-  if (!doc) return null;
-  return (doc.authorities ?? []).map((authority: string) => authority.replace(/^SCOPE_/, ""));
+  return {
+    granted: (doc?.authorities ?? []).map((authority) => authority.replace(/^SCOPE_/, "")),
+    declined: doc?.declined ?? [],
+  };
 }
 
 async function token(request: Request): Promise<Response> {
   const origin = request.headers.get("origin");
   const form = await readForm(request);
   const auth = await authenticateClient(request, form);
-  const cors = await corsForClient(origin, auth.client);
+  const cors = corsHeaders(origin, auth.client);
   const grantType = form.get("grant_type") || "";
   if (grantType === "authorization_code") return exchangeCode(form, auth.client, cors);
   if (grantType === "refresh_token") return refreshAccessToken(form, auth.client, cors);
@@ -205,12 +233,19 @@ async function exchangeCode(form: URLSearchParams, client: OAuthClient, cors: He
   });
   const verifierChallenge = createHash("sha256").update(verifier).digest("base64url");
   if (!saved || !secureEqual(String(saved.codeChallenge || ""), verifierChallenge)) return oauthJson({ error: "invalid_grant" }, 400, cors);
-  const removed = await collections.authorizations.deleteOne({ _id: hash, kind: "authorization_code", expiresAt: { $gt: new Date() } });
-  if (removed.deletedCount !== 1) return oauthJson({ error: "invalid_grant" }, 400, cors);
+  const consumed = await collections.authorizations.updateOne(
+    { _id: hash, kind: "authorization_code", consumedAt: { $exists: false }, expiresAt: { $gt: new Date() } },
+    { $set: { consumedAt: new Date() } },
+  );
+  if (consumed.modifiedCount !== 1) {
+    // Someone is replaying a code that already worked. The tokens it produced may be in the wrong hands.
+    await revokeGrant(saved.grantId);
+    return oauthJson({ error: "invalid_grant" }, 400, cors);
+  }
   const user = await collections.users.findOne({ _id: saved.userId, active: true });
   if (!user) return oauthJson({ error: "invalid_grant" }, 400, cors);
   const scopes = Array.isArray(saved.scopes) ? saved.scopes as string[] : [];
-  return createTokenResponse(user, client, scopes, typeof saved.nonce === "string" ? saved.nonce : undefined, cors);
+  return createTokenResponse(user, client, scopes, saved, cors);
 }
 
 async function refreshAccessToken(form: URLSearchParams, client: OAuthClient, cors: HeadersInit) {
@@ -218,35 +253,61 @@ async function refreshAccessToken(form: URLSearchParams, client: OAuthClient, co
   const raw = form.get("refresh_token") || "";
   if (!raw) return oauthJson({ error: "invalid_grant" }, 400, cors);
   const { collections } = await getStore();
-  const refresh = await collections.authorizations.findOneAndDelete({
-    _id: sha256(raw), kind: "refresh_token", clientId: client.clientId,
-    $or: [{ expiresAt: { $gt: new Date() } }, { expiresAt: { $exists: false } }],
-  });
-  if (!refresh) return oauthJson({ error: "invalid_grant" }, 400, cors);
+  const hash = sha256(raw);
+  const now = new Date();
+  // Keep a marker of the rotated token so a second use can be recognised as theft.
+  const refresh = await collections.authorizations.findOneAndUpdate(
+    {
+      _id: hash, kind: "refresh_token", clientId: client.clientId, consumedAt: { $exists: false },
+      $or: [{ expiresAt: { $gt: now } }, { expiresAt: { $exists: false } }],
+    },
+    { $set: { consumedAt: now, expiresAt: new Date(now.getTime() + CONSUMED_REFRESH_TOKEN_MS) } },
+    { returnDocument: "before" },
+  );
+  if (!refresh) {
+    const reused = await collections.authorizations.findOne({ _id: hash, kind: "refresh_token", clientId: client.clientId });
+    // A short grace period tells a network retry apart from a stolen token.
+    if (reused?.consumedAt && now.getTime() - reused.consumedAt.getTime() > REFRESH_RETRY_GRACE_MS) {
+      await revokeGrant(reused.grantId);
+      if (reused.principalName) await logAudit(reused.principalName, "oauth.refresh_token_reuse_blocked", client.clientName);
+    }
+    return oauthJson({ error: "invalid_grant" }, 400, cors);
+  }
   const user = await collections.users.findOne({ _id: refresh.userId, active: true });
   if (!user) return oauthJson({ error: "invalid_grant" }, 400, cors);
   const scopes = Array.isArray(refresh.scopes) ? refresh.scopes as string[] : [];
-  return createTokenResponse(user, client, scopes, undefined, cors);
+  return createTokenResponse(user, client, scopes, { ...refresh, nonce: undefined }, cors);
 }
 
-async function createTokenResponse(user: IdentityUser, client: OAuthClient, scopes: string[], nonce: string | undefined, cors: HeadersInit) {
+async function revokeGrant(grantId: string | undefined) {
+  if (!grantId) return;
+  const { collections } = await getStore();
+  await collections.authorizations.deleteMany({ grantId });
+}
+
+interface TokenGrant { grantId?: string; authTime?: Date; amr?: string[]; nonce?: string }
+
+async function createTokenResponse(user: IdentityUser, client: OAuthClient, scopes: string[], grant: TokenGrant, cors: HeadersInit) {
+  const family = { grantId: grant.grantId ?? randomToken(16), authTime: grant.authTime, amr: grant.amr };
   const accessToken = await signAccessToken(user, client, scopes);
   const now = new Date();
   const accessClaims = await verifyAccessToken(accessToken);
   const { collections } = await getStore();
   await collections.authorizations.insertOne({
     _id: sha256(accessToken), kind: "access_token", clientId: client.clientId, registeredClientId: client._id,
-    principalName: normalizeEmail(user.email), userId: user._id, scopes, expiresAt: new Date(Number(accessClaims.payload.exp) * 1000), createdAt: now,
+    principalName: normalizeEmail(user.email), userId: user._id, scopes, expiresAt: new Date(Number(accessClaims.payload.exp) * 1000), createdAt: now, ...family,
   });
   const payload: Record<string, unknown> = {
     access_token: accessToken, token_type: "Bearer", expires_in: ACCESS_TOKEN_SECONDS, scope: scopes.join(" "),
   };
-  if (scopes.includes("openid")) payload.id_token = await signIdToken(user, client, scopes, nonce, now);
+  if (scopes.includes("openid")) payload.id_token = await signIdToken(
+    user, client, scopes, grant.nonce, grant.authTime ? { time: grant.authTime, methods: grant.amr } : undefined, now,
+  );
   if ((client.authorizationGrantTypes ?? []).includes("refresh_token")) {
     const refreshToken = randomToken(48);
     await collections.authorizations.insertOne({
       _id: sha256(refreshToken), kind: "refresh_token", clientId: client.clientId, registeredClientId: client._id,
-      principalName: normalizeEmail(user.email), userId: user._id, scopes, createdAt: now,
+      principalName: normalizeEmail(user.email), userId: user._id, scopes, createdAt: now, ...family,
     });
     payload.refresh_token = refreshToken;
   }
@@ -254,35 +315,14 @@ async function createTokenResponse(user: IdentityUser, client: OAuthClient, scop
 }
 
 async function userinfo(request: Request) {
-  const token = bearerToken(request);
-  if (!token) return oauthJson({ error: "invalid_token" }, 401, { "WWW-Authenticate": 'Bearer error="invalid_token"' });
   try {
-    const { payload } = await verifyAccessToken(token);
-    const { collections } = await getStore();
-    const record = await collections.authorizations.findOne({ _id: sha256(token), kind: "access_token", expiresAt: { $gt: new Date() } });
-    if (!record) throw new Error("inactive token");
-    const [user, client] = await Promise.all([
-      collections.users.findOne({ _id: record.userId, active: true }),
-      collections.clients.findOne({ clientId: String(record.clientId) }),
-    ]);
-    if (!user) throw new Error("missing user");
-    if (!client) throw new Error("missing client");
-    const scopes = Array.isArray(record.scopes) ? record.scopes as string[] : [];
-    const claims: Record<string, unknown> = { sub: payload.sub };
-    if (scopes.includes("profile")) {
-      claims.name = user.displayName;
-      claims.preferred_username = user.username;
-      claims.given_name = user.firstName;
-      claims.family_name = [user.lastName, user.secondLastName].filter(Boolean).join(" ");
-      if (user.role === "ADMIN") claims.role = "ADMIN";
-      if (pictureUrl(user)) claims.picture = `${getIssuer()}${pictureUrl(user)}`;
-    }
-    if (scopes.includes("email")) {
-      claims.email = user.email;
-      claims.email_verified = Boolean(user.emailVerified);
-    }
-    return json(claims, 200, await corsForClient(request.headers.get("origin"), client));
-  } catch {
+    const { user, client, scopes, subject } = await authenticateAccessToken(request);
+    return json(
+      { sub: subject, ...identityClaims(user, client, scopes, getIssuer()), ...detailClaims(user, scopes) },
+      200, corsHeaders(request.headers.get("origin"), client),
+    );
+  } catch (error) {
+    if (!(error instanceof HttpError)) throw error;
     return oauthJson({ error: "invalid_token" }, 401, { "WWW-Authenticate": 'Bearer error="invalid_token"' });
   }
 }
@@ -290,13 +330,16 @@ async function userinfo(request: Request) {
 async function revoke(request: Request) {
   const form = await readForm(request);
   const { client } = await authenticateClient(request, form);
-  const cors = await corsForClient(request.headers.get("origin"), client);
+  const cors = corsHeaders(request.headers.get("origin"), client);
   const token = form.get("token") || "";
   if (token) {
     const { collections } = await getStore();
     const hash = sha256(token);
     const record = await collections.authorizations.findOne({ _id: hash, clientId: client.clientId });
-    if (record?.kind === "refresh_token") await collections.authorizations.deleteOne({ _id: hash });
+    if (record?.kind === "refresh_token") {
+      await collections.authorizations.deleteOne({ _id: hash });
+      await revokeGrant(record.grantId);
+    }
     if (record?.kind === "access_token") {
       await collections.authorizations.deleteOne({ _id: hash });
       await collections.revocations.updateOne({ _id: hash }, { $set: { expiresAt: record.expiresAt, clientId: client.clientId } }, { upsert: true });
@@ -308,12 +351,12 @@ async function revoke(request: Request) {
 async function introspect(request: Request) {
   const form = await readForm(request);
   const { client } = await authenticateClient(request, form);
-  const cors = await corsForClient(request.headers.get("origin"), client);
+  const cors = corsHeaders(request.headers.get("origin"), client);
   const token = form.get("token") || "";
   if (!token) return oauthJson({ active: false }, 200, cors);
   const { collections } = await getStore();
   const record = await collections.authorizations.findOne({
-    _id: sha256(token), clientId: client.clientId,
+    _id: sha256(token), clientId: client.clientId, kind: { $in: ["access_token", "refresh_token"] }, consumedAt: { $exists: false },
     $or: [
       { expiresAt: { $gt: new Date() } },
       { kind: "refresh_token", expiresAt: { $exists: false } },
@@ -377,15 +420,7 @@ async function logout(request: Request) {
       ["post_logout_redirect_uri", redirectUri || ""],
       ["state", state],
     ].filter(([, value]) => value).map(([name, value]) => `<input type="hidden" name="${name}" value="${escapeHtml(value)}">`).join("");
-    const html = `<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cerrar sesión · Karmancos ID</title><main><h1>¿Quieres cerrar sesión?</h1><p>Se cerrará tu sesión de Karmancos ID y se avisará a las aplicaciones conectadas.</p><form method="post" action="/connect/logout"><input type="hidden" name="_csrf" value="${escapeHtml(session.session.csrfToken)}">${hidden}<button type="submit">Cerrar sesión</button></form><p><a href="/cuenta">Cancelar</a></p></main></html>`;
-    return new Response(html, { status: 200, headers: {
-      "Content-Type": "text/html; charset=utf-8",
-      "Cache-Control": "no-store",
-      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-      "Referrer-Policy": "no-referrer",
-      "X-Content-Type-Options": "nosniff",
-      "X-Frame-Options": "DENY",
-    } });
+    return messagePage("Cerrar sesión", `<h1>¿Quieres cerrar sesión?</h1><p>Se cerrará tu sesión de Karmancos ID y se avisará a las aplicaciones conectadas.</p><form method="post" action="/connect/logout"><input type="hidden" name="_csrf" value="${escapeHtml(session.session.csrfToken)}">${hidden}<button type="submit">Cerrar sesión</button></form><a href="/cuenta">Cancelar</a>`);
   }
 
   if (!form) throw new HttpError(405, "Método no permitido.");
@@ -403,32 +438,18 @@ function logoutRedirect(target: string) {
   return new Response(null, { status: 302, headers });
 }
 
-async function tokenPreflight(request: Request) {
+async function preflight(request: Request) {
   const origin = request.headers.get("origin");
   const commonHeaders = {
-    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization",
     "Access-Control-Max-Age": "600",
   };
   if (!origin) return empty(204, commonHeaders);
   const { collections } = await getStore();
-  const client = await collections.clients.findOne({ allowedOrigins: origin });
+  const client = await collections.clients.findOne({ allowedOrigins: origin, disabled: { $ne: true } });
   if (!client) return empty(403);
   return empty(204, { ...commonHeaders, "Access-Control-Allow-Origin": origin, "Vary": "Origin" });
-}
-
-async function corsForClient(origin: string | null, client: OAuthClient): Promise<Headers> {
-  const headers = new Headers();
-  if (origin && (client.allowedOrigins ?? []).includes(origin)) {
-    headers.set("Access-Control-Allow-Origin", origin);
-    headers.set("Vary", "Origin");
-  }
-  return headers;
-}
-
-function bearerToken(request: Request): string | null {
-  const value = request.headers.get("authorization") ?? "";
-  return value.startsWith("Bearer ") ? value.slice(7).trim() || null : null;
 }
 
 function oauthJson(body: unknown, status = 200, headers: HeadersInit = {}) {
@@ -444,12 +465,32 @@ function oauthRedirectError(uri: string, error: string, state: string) {
   const target = new URL(uri);
   target.searchParams.set("error", error);
   if (state) target.searchParams.set("state", state);
+  target.searchParams.set("iss", getIssuer());
   return new Response(null, { status: 302, headers: { Location: target.toString(), "Cache-Control": "no-store" } });
 }
 
 function localError(_error: string, description: string, status = 400) {
-  return new Response(`<!doctype html><html lang="es"><meta charset="utf-8"><title>Error de acceso</title><main><h1>No se pudo continuar</h1><p>${escapeHtml(description)}</p><a href="/">Volver a Karmancos ID</a></main></html>`, {
-    status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
+  return messagePage("No se pudo continuar", `<h1>No se pudo continuar</h1><p>${escapeHtml(description)}</p><a href="/">Ir a Karmancos ID</a>`, status);
+}
+
+/** Small self-contained page for the few protocol screens served outside Astro. `body` must already be escaped. */
+function messagePage(title: string, body: string, status = 200) {
+  const style = ":root{color-scheme:light dark;--bg:#f6f7f9;--card:#fff;--ink:#15181d;--soft:#5b6470;--line:#dfe3e8;--brand:#c73650}"
+    + "@media(prefers-color-scheme:dark){:root{--bg:#0e1013;--card:#16191d;--ink:#f1f3f5;--soft:#a3acb7;--line:#2a2f36;--brand:#e8637a}}"
+    + "*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--bg);color:var(--ink);font:16px/1.55 'Segoe UI',system-ui,sans-serif}"
+    + "main{width:100%;max-width:420px;padding:36px 32px;background:var(--card);border:1px solid var(--line);border-radius:20px}img{display:block;width:40px;height:40px;margin-bottom:24px}"
+    + "h1{margin:0 0 10px;font-size:24px;line-height:1.25;letter-spacing:-.02em}p{margin:0 0 24px;color:var(--soft)}"
+    + "button{width:100%;min-height:46px;margin-bottom:16px;border:0;border-radius:12px;background:var(--brand);color:#fff;font:600 15px 'Segoe UI',system-ui,sans-serif;cursor:pointer}a{color:var(--brand);font-weight:600;text-underline-offset:4px}:focus-visible{outline:2px solid var(--brand);outline-offset:3px}";
+  return new Response(`<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} · Karmancos ID</title><style>${style}</style></head><body><main><img src="/images/karmancos-id-mark.png" alt="">${body}</main></body></html>`, {
+    status,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+      "Referrer-Policy": "no-referrer",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+    },
   });
 }
 

@@ -22,10 +22,63 @@ export interface IdentityUser {
   mfaEnabledAt?: Date;
   mfaRecoveryCodeHashes?: string[];
   mfaLastUsedStep?: number;
+  passwordChangedAt?: Date;
+  details?: AccountDetails;
 }
 
-export interface IdentitySession {
+/** Optional data the person keeps in the account. Apps only read it through its own scope. */
+export interface AccountDetails {
+  phone?: string;
+  birthdate?: string;
+  website?: string;
+  bio?: string;
+  locale?: string;
+  address?: {
+    street?: string;
+    locality?: string;
+    region?: string;
+    postalCode?: string;
+    country?: string;
+  };
+}
+
+export interface IdentityPasskey {
   _id: string;
+  userId: string;
+  publicKey: Binary | Uint8Array;
+  counter: number;
+  transports: string[];
+  deviceType: string;
+  backedUp: boolean;
+  aaguid: string;
+  name: string;
+  createdAt: Date;
+  lastUsedAt?: Date;
+}
+
+export interface AccountDataEntry {
+  _id: string;
+  userId: string;
+  /** Internal record id of the client that owns the entry. */
+  clientId: string;
+  key: string;
+  label: string;
+  valueEncrypted: string;
+  bytes: number;
+  visibility: "private" | "shared";
+  /** The person can stop an app from sharing an entry, whatever the app asked for. */
+  blockedByUser: boolean;
+  version: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export type AuthenticationMethod = "pwd" | "otp" | "rcv" | "hwk" | "user" | "mfa";
+
+export interface IdentitySession {
+  /** SHA-256 of the cookie value, so a database read cannot be replayed as a session. */
+  _id: string;
+  version?: 2;
   userId: string | null;
   email: string | null;
   csrfToken: string;
@@ -35,6 +88,9 @@ export interface IdentitySession {
   userAgent?: string;
   requestedAuthorization?: AuthorizationRequest;
   mfaVerifiedAt?: Date;
+  authenticatedAt?: Date;
+  authenticationMethods?: AuthenticationMethod[];
+  webauthnChallenge?: { value: string; purpose: "register" | "sign-in" | "reauthenticate"; expiresAt: Date };
   pendingMfaSecretEncrypted?: string;
   pendingMfaSecretExpiresAt?: Date;
 }
@@ -49,6 +105,12 @@ export interface AuthorizationRequest {
   codeChallenge: string;
   codeChallengeMethod: "S256";
   createdAt: number;
+  display?: "page" | "popup";
+  maxAge?: number;
+  loginHint?: string;
+  /** The app asked for a fresh sign-in, so the current session cannot be reused. */
+  forceLogin?: boolean;
+  forceConsent?: boolean;
 }
 
 export interface OAuthClient {
@@ -71,10 +133,19 @@ export interface OAuthClient {
   reuseRefreshTokens: boolean;
   accessTokenFormat: string;
   clientIdIssuedAt?: Date;
+  disabled?: boolean;
+  /** Fixed input of the pairwise `sub`. Never recalculate it: apps key their user data on that value. */
+  sectorIdentifier?: string;
+  homepageUrl?: string;
+  privacyPolicyUrl?: string;
+  termsUrl?: string;
+  description?: string;
+  /** Account that requested the integration and can manage its credentials. */
+  ownerId?: string;
 }
 
 export class HttpError extends Error {
-  constructor(public readonly status: number, message: string) {
+  constructor(public readonly status: number, message: string, public readonly code?: string) {
     super(message);
     this.name = "HttpError";
   }

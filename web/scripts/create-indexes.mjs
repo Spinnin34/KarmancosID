@@ -39,6 +39,8 @@ try {
     ]),
     database.collection("oauth_clients").createIndexes([
       { key: { clientId: 1 }, unique: true, name: "uk_oauth_client_id" },
+      { key: { allowedOrigins: 1 }, name: "idx_oauth_clients_origins" },
+      { key: { ownerId: 1 }, sparse: true, name: "idx_oauth_clients_owner" },
     ]),
     database.collection("identity_sessions").createIndexes([
       { key: { expiresAt: 1 }, expireAfterSeconds: 0, name: "ttl_identity_sessions" },
@@ -46,12 +48,26 @@ try {
     ]),
     database.collection("oauth_authorizations").createIndexes([
       { key: { expiresAt: 1 }, expireAfterSeconds: 0, name: "ttl_oauth_authorizations" },
+      { key: { grantId: 1 }, sparse: true, name: "idx_oauth_authorizations_grant" },
+      { key: { userId: 1 }, name: "idx_oauth_authorizations_user" },
+      { key: { principalName: 1 }, name: "idx_oauth_authorizations_principal" },
+      { key: { registeredClientId: 1 }, name: "idx_oauth_authorizations_client" },
     ]),
     database.collection("auth_rate_limits").createIndexes([
       { key: { expiresAt: 1 }, expireAfterSeconds: 0, name: "ttl_auth_rate_limits" },
     ]),
     database.collection("audit_events").createIndexes([
       { key: { occurredAt: 1 }, name: "occurredAt" },
+      { key: { actorEmail: 1, occurredAt: -1 }, name: "idx_audit_actor_recent" },
+    ]),
+    database.collection("oauth_consents").createIndexes([
+      { key: { principalName: 1 }, name: "idx_oauth_consents_principal" },
+    ]),
+    database.collection("identity_passkeys").createIndexes([
+      { key: { userId: 1, createdAt: -1 }, name: "idx_identity_passkeys_user" },
+    ]),
+    database.collection("account_data").createIndexes([
+      { key: { userId: 1, clientId: 1, key: 1 }, unique: true, name: "uk_account_data_entry" },
     ]),
     database.collection("client_application_requests").createIndexes([
       { key: { submittedAt: -1 }, name: "idx_applications_submitted_at" },

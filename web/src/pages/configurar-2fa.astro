@@ -1,10 +1,10 @@
 ---
-import AuthSurface from "../components/auth/AuthSurface.astro";
-import AdminMfaSetup from "../components/auth/AdminMfaSetup.vue";
+import AuthLayout from "../layouts/AuthLayout.astro";
+import TwoFactorPage from "../components/auth/TwoFactorPage.vue";
 
 export const prerender = true;
 ---
 
-<AuthSurface title="Karmancos ID · Verificación en dos pasos" layout="focused">
-  <AdminMfaSetup client:load />
-</AuthSurface>
+<AuthLayout title="Verificación en dos pasos">
+  <TwoFactorPage client:load />
+</AuthLayout>

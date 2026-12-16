@@ -6,6 +6,7 @@ import { json, readJson, requireString } from "./http";
 import { randomToken, sha256 } from "./security";
 import { HttpError } from "./types";
 import { hashPassword } from "./password";
+import { passwordProblem } from "./password-policy";
 
 const RECOVERY_LIFETIME_MS = 30 * 60_000;
 
@@ -44,7 +45,6 @@ export async function accountRecoveryEndpoint(request: Request, path: string): P
   const input = await readJson(request);
   const recoveryCode = requireString(input.recoveryCode, "recoveryCode", 128);
   const newPassword = requireString(input.newPassword, "newPassword", 128);
-  if (newPassword.length < 12) throw new HttpError(400, "La contraseña debe tener entre 12 y 128 caracteres.");
 
   const codeHash = sha256(`account-recovery\0${recoveryCode}`);
   const rate = await consumeRateLimit(request, "account-recovery", codeHash, 5, 15 * 60_000);
@@ -56,12 +56,20 @@ export async function accountRecoveryEndpoint(request: Request, path: string): P
   const user = await collections.users.findOne({ _id: candidate.userId, active: true });
   if (!user) throw new HttpError(400, "El código no es válido o ha caducado.");
 
+  const problem = passwordProblem(newPassword, user);
+  if (problem) throw new HttpError(400, problem);
   const passwordHash = await hashPassword(newPassword);
   const consumed = await collections.accountRecoveryTokens.findOneAndDelete({ _id: codeHash, expiresAt: { $gt: new Date() } });
   if (!consumed) throw new HttpError(400, "El código no es válido o ya se ha usado.");
 
-  await collections.users.updateOne({ _id: user._id }, { $set: { passwordHash } });
+  // Whoever lost access may also have lost the phone, and whoever took it may have added a key: start clean.
+  // Administrators keep their second factor, so a recovery code alone never opens the console.
+  await collections.users.updateOne({ _id: user._id }, {
+    $set: { passwordHash, passwordChangedAt: new Date() },
+    ...(user.role === "ADMIN" ? {} : { $unset: { mfaTotpSecretEncrypted: "", mfaEnabledAt: "", mfaLastUsedStep: "", mfaRecoveryCodeHashes: "" } }),
+  });
   await Promise.all([
+    collections.passkeys.deleteMany({ userId: user._id }),
     revokeIdentityAccess(user),
     collections.accountRecoveryTokens.deleteMany({ userId: user._id }),
   ]);

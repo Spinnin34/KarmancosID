@@ -15,6 +15,11 @@ export default defineConfig({
   adapter: vercel(),
   integrations: [vue()],
   devToolbar: { enabled: false },
+  security: {
+    // Astro would reject the token request that browser apps must send from their own origin.
+    // Every endpoint that uses the session cookie checks origin and CSRF token in `requireCsrf`.
+    checkOrigin: false
+  },
 
   vite: {
     plugins: [tailwindcss()],

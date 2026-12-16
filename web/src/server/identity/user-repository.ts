@@ -9,7 +9,7 @@ export function displayName(user: Pick<IdentityUser, "firstName" | "lastName" | 
 }
 
 export function pictureUrl(user: IdentityUser): string | null {
-  if (!user.profilePicture || !user.profilePictureContentType || !user.profilePictureUpdatedAt) return null;
+  if (!user.profilePictureContentType || !user.profilePictureUpdatedAt) return null;
   const version = new Date(user.profilePictureUpdatedAt).getTime();
   return `/api/public/users/${encodeURIComponent(user._id)}/picture?v=${version}`;
 }
@@ -26,6 +26,9 @@ export function userResponse(user: IdentityUser) {
     lastName: user.lastName,
     secondLastName: user.secondLastName || "",
     picture: pictureUrl(user),
+    mfaEnabled: Boolean(user.mfaEnabledAt),
+    createdAt: user.createdAt,
+    details: user.details ?? {},
   };
 }
 
@@ -40,6 +43,7 @@ export function adminUserResponse(user: IdentityUser) {
     displayName: user.displayName || displayName(user),
     role: user.role,
     active: Boolean(user.active),
+    mfaEnabled: Boolean(user.mfaEnabledAt),
     createdAt: user.createdAt,
     picture: pictureUrl(user),
   };
@@ -130,7 +134,7 @@ export async function updateUserIdentity(user: IdentityUser, input: {
     persisted = true;
     if (oldEmailKey !== newEmailKey) await collections.uniqueKeys.deleteOne({ _id: oldEmailKey, ownerId: user._id });
     if (oldUsernameKey !== newUsernameKey) await collections.uniqueKeys.deleteOne({ _id: oldUsernameKey, ownerId: user._id });
-    return await collections.users.findOne({ _id: user._id });
+    return await collections.users.findOne({ _id: user._id }, { projection: { profilePicture: 0 } });
   } catch (error) {
     if (error instanceof MongoServerError && error.code === 11000) throw new HttpError(409, "No se pudo guardar el cambio. Revisa que no exista ya.");
     throw error;

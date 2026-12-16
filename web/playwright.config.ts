@@ -2,22 +2,17 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./tests/e2e",
-  fullyParallel: true,
   reporter: "list",
-  use: {
-    baseURL: "http://127.0.0.1:4330",
-    browserName: "chromium",
-    headless: true,
-  },
+  // One server compiles pages on demand for every test.
+  workers: 2,
+  timeout: 60_000,
+  expect: { timeout: 15_000 },
+  use: { baseURL: "http://localhost:4330", browserName: "chromium", headless: true, actionTimeout: 15_000, trace: "retain-on-failure" },
   webServer: {
-    command: "npm run dev -- --ignore-lock --host 127.0.0.1 --port 4330",
-    url: "http://127.0.0.1:4330/login",
+    command: "tsx scripts/dev-local.ts",
+    url: "http://localhost:4330/login",
     reuseExistingServer: !process.env.CI,
-    timeout: 60_000,
-    env: {
-      PUBLIC_IDENTITY_ISSUER: "http://localhost:4330",
-      KARMANCOS_ISSUER: "http://localhost:4330",
-      KARMANCOS_SECURE_COOKIES: "false",
-    },
+    timeout: 120_000,
+    env: { PORT: "4330", DEMO_PORT: "4398" },
   },
 });

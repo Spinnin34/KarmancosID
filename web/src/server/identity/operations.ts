@@ -4,18 +4,20 @@ import { getStore } from "./storage";
 import { normalizeEmail, sha256 } from "./security";
 import { clientIp } from "./http";
 
-export async function logAudit(actorEmail: string, action: string, subject: string) {
+export async function logAudit(actorEmail: string, action: string, subject: string, request?: Request) {
   const { collections } = await getStore();
   await collections.audit.insertOne({
     _id: randomUUID(), actorEmail: normalizeEmail(actorEmail), action, subject, occurredAt: new Date(),
+    ...(request ? { device: describeDevice(request.headers.get("user-agent")) } : {}),
   });
 }
 
-export async function consumeRateLimit(request: Request, kind: string, subject: string, limit: number, windowMs: number) {
+export async function consumeRateLimit(request: Request, kind: string, subject: string, limit: number, windowMs: number, options: { perIp?: boolean } = {}) {
   const { collections } = await getStore();
   const now = new Date();
   const cutoff = new Date(now.getTime() - windowMs);
-  const key = sha256(`${kind}\0${clientIp(request)}\0${subject}`);
+  // Counting per address stops one noisy client; counting without it stops a distributed attack on one account.
+  const key = sha256(`${kind}\0${options.perIp === false ? "*" : clientIp(request)}\0${subject}`);
   const resetWindow = { $lte: [{ $ifNull: ["$windowStartedAt", new Date(0)] }, cutoff] };
   let bucket: Record<string, unknown> | null;
   const update = [{ $set: {
@@ -43,4 +45,21 @@ export async function consumeRateLimit(request: Request, kind: string, subject: 
     allowed: count <= limit,
     retryAfterSeconds: Math.max(1, Math.ceil((started.getTime() + windowMs - now.getTime()) / 1000)),
   };
+}
+
+export function describeDevice(userAgent: string | null | undefined): string {
+  if (!userAgent) return "Dispositivo desconocido";
+  const browser = /Edg\//.test(userAgent) ? "Edge"
+    : /OPR\//.test(userAgent) ? "Opera"
+      : /Firefox\/|FxiOS\//.test(userAgent) ? "Firefox"
+        : /Chrome\/|CriOS\//.test(userAgent) ? "Chrome"
+          : /Safari\//.test(userAgent) ? "Safari" : "Navegador";
+  const system = /iPhone/.test(userAgent) ? "iPhone"
+    : /iPad/.test(userAgent) ? "iPad"
+      : /Android/.test(userAgent) ? "Android"
+        : /Windows/.test(userAgent) ? "Windows"
+          : /Mac OS X/.test(userAgent) ? "macOS"
+            : /CrOS/.test(userAgent) ? "ChromeOS"
+              : /Linux/.test(userAgent) ? "Linux" : "";
+  return system ? `${browser} en ${system}` : browser;
 }

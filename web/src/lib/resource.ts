@@ -1,0 +1,39 @@
+import { onMounted, ref, shallowRef } from "vue";
+import { notify } from "./feedback";
+import { errorText } from "./format";
+
+/** One read from the server with its loading and error state. Keeps the previous value on screen while it refreshes. */
+export function useResource<T>(loader: () => Promise<T>) {
+  const data = shallowRef<T | null>(null);
+  const error = ref("");
+  const loading = ref(true);
+  async function reload() {
+    loading.value = true;
+    error.value = "";
+    try { data.value = await loader(); }
+    catch (cause) { error.value = errorText(cause, "No se pudo cargar esta sección."); }
+    finally { loading.value = false; }
+  }
+  onMounted(reload);
+  return { data, error, loading, reload };
+}
+
+/** The server sends the form before its script arrives, and whatever is typed until then would be lost. */
+export function useReady() {
+  const ready = ref(false);
+  onMounted(() => { ready.value = true; });
+  return ready;
+}
+
+/** Runs one action at a time and reports a failure. `busy` names the one in progress. Resolves to whether it finished. */
+export function useAction() {
+  const busy = ref("");
+  async function run(name: string, action: () => Promise<unknown>, failure = "No se pudo completar el cambio."): Promise<boolean> {
+    if (busy.value) return false;
+    busy.value = name;
+    try { await action(); return true; }
+    catch (cause) { notify(errorText(cause, failure), "destructive"); return false; }
+    finally { busy.value = ""; }
+  }
+  return { busy, run };
+}

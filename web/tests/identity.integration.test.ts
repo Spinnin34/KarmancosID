@@ -33,6 +33,7 @@ const issuerOrigin = "https://id.example.test";
 const { handleIdentityRequest } = await import("../src/server/identity/handler");
 const { getStore, closeStore } = await import("../src/server/identity/storage");
 const { totpForStep } = await import("../src/server/identity/totp");
+const { sessionKey } = await import("../src/server/identity/session");
 const { pairwiseSubject } = await import("../src/server/identity/security");
 
 type CookieJar = Map<string, string>;
@@ -144,7 +145,7 @@ test("registration, CSRF, admin MFA, recovery, OIDC and PKCE work together", { s
 
   const admin = await (await getStore()).collections.users.findOne({ email: "admin@example.test" });
   assert.ok(admin);
-  const adminSession = await (await getStore()).collections.sessions.findOne({ _id: adminJar.get("KARMANCOSID") });
+  const adminSession = await (await getStore()).collections.sessions.findOne({ _id: sessionKey(adminJar.get("KARMANCOSID")!) });
   assert.equal(adminJar.get("XSRF-TOKEN"), adminSession?.csrfToken);
   const selfRecovery = await call(adminJar, `/api/admin/users/${admin._id}/recovery-code`, { method: "POST" });
   assert.equal(selfRecovery.status, 409, await selfRecovery.clone().text());
@@ -247,10 +248,6 @@ test("registration, CSRF, admin MFA, recovery, OIDC and PKCE work together", { s
   assert.equal(idTokenClaims.nonce, nonce);
   assert.equal(idTokenClaims.email_verified, false);
 
-  const replayedCode = await call(new Map(), "/oauth2/token", {
-    method: "POST", body: tokenRequest(verifier), origin: "https://client.example.test",
-  });
-  assert.equal(replayedCode.status, 400);
   const userinfo = await call(new Map(), "/userinfo", { origin: "https://client.example.test" });
   assert.equal(userinfo.status, 401);
   const authorizedUserinfo = await handleIdentityRequest(new Request(`${issuerOrigin}/userinfo`, {
@@ -259,6 +256,10 @@ test("registration, CSRF, admin MFA, recovery, OIDC and PKCE work together", { s
   assert.equal(authorizedUserinfo.status, 200);
   assert.equal((await json(authorizedUserinfo)).email_verified, false);
 
+  const replayedCode = await call(new Map(), "/oauth2/token", {
+    method: "POST", body: tokenRequest(verifier), origin: "https://client.example.test",
+  });
+  assert.equal(replayedCode.status, 400);
   const issuedRecovery = await call(adminJar, `/api/admin/users/${user._id}/recovery-code`, { method: "POST" });
   assert.equal(issuedRecovery.status, 201);
   const recoveryCode = (await json(issuedRecovery)).recoveryCode as string;
@@ -279,6 +280,315 @@ test("registration, CSRF, admin MFA, recovery, OIDC and PKCE work together", { s
     method: "POST", body: { identifier: email, password: "new-test-user-password-2026" },
   });
   assert.equal(recoveredLogin.status, 200);
+});
+
+
+const clientOrigin = "https://client.example.test";
+const clientCallback = `${clientOrigin}/callback`;
+const codeVerifier = "v".repeat(64);
+
+async function signUp(prefix: string, password = "a-long-sentence-for-tests") {
+  const jar: CookieJar = new Map();
+  await initializeCsrf(jar);
+  const username = `${prefix}-${randomUUID().slice(0, 8)}`;
+  const response = await call(jar, "/api/auth/register", {
+    method: "POST", body: { username, firstName: "Ana", lastName: "Prueba", email: `${username}@example.test`, password },
+  });
+  assert.equal(response.status, 201, await response.clone().text());
+  const user = await (await getStore()).collections.users.findOne({ username });
+  assert.ok(user);
+  return { jar, user, username, password };
+}
+
+async function createTestClient(overrides: Record<string, unknown> = {}) {
+  const { createClient } = await import("../src/server/identity/client-repository");
+  return createClient({
+    name: "App de prueba", clientType: "public", redirectUris: [clientCallback], allowedOrigins: [clientOrigin], postLogoutRedirectUris: [],
+    scopes: ["openid", "profile", "email", "phone", "data", "data.shared"], ...overrides,
+  });
+}
+
+function authorizePath(clientId: string, scope: string, extra: Record<string, string> = {}) {
+  return `/oauth2/authorize?${new URLSearchParams({
+    response_type: "code", client_id: clientId, redirect_uri: clientCallback, scope, state: "state-1", nonce: "nonce-1",
+    code_challenge: createHash("sha256").update(codeVerifier).digest("base64url"), code_challenge_method: "S256", ...extra,
+  })}`;
+}
+
+async function grantCode(jar: CookieJar, clientId: string, scope: string, accepted = scope) {
+  let response = await call(jar, authorizePath(clientId, scope));
+  if (response.headers.get("location")?.startsWith("/consent?")) {
+    const form = new URLSearchParams({ _csrf: jar.get("XSRF-TOKEN")!, client_id: clientId, state: "state-1" });
+    for (const item of accepted.split(" ")) form.append("scope", item);
+    response = await call(jar, "/oauth2/authorize", { method: "POST", body: form });
+  }
+  const location = new URL(response.headers.get("location")!, issuerOrigin);
+  assert.ok(location.searchParams.get("code"), location.href);
+  return location;
+}
+
+async function tokenCall(body: Record<string, string>, secret?: { id: string; value: string }) {
+  return handleIdentityRequest(new Request(`${issuerOrigin}/oauth2/token`, {
+    method: "POST", body: new URLSearchParams(body).toString(),
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      ...(secret ? { authorization: `Basic ${Buffer.from(`${secret.id}:${secret.value}`).toString("base64")}` } : {}),
+    },
+  }));
+}
+
+async function tokensFor(jar: CookieJar, client: { clientId: string }, scope: string, accepted = scope) {
+  const callback = await grantCode(jar, client.clientId, scope, accepted);
+  const code = callback.searchParams.get("code")!;
+  const response = await tokenCall({ grant_type: "authorization_code", client_id: client.clientId, code, redirect_uri: clientCallback, code_verifier: codeVerifier });
+  assert.equal(response.status, 200, await response.clone().text());
+  return { ...(await json(response)) as { access_token: string; id_token: string; scope: string; refresh_token?: string }, code, callback };
+}
+
+function api(token: string, path: string, options: { method?: string; body?: unknown; origin?: string } = {}) {
+  return handleIdentityRequest(new Request(`${issuerOrigin}${path}`, {
+    method: options.method ?? "GET", body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    headers: { authorization: `Bearer ${token}`, ...(options.origin ? { origin: options.origin } : {}) },
+  }));
+}
+
+test("a stored session id is a hash and cannot be used as a cookie", async () => {
+  const { jar } = await signUp("hash");
+  const sid = jar.get("KARMANCOSID")!;
+  const { collections } = await getStore();
+  assert.equal(await collections.sessions.findOne({ _id: sid }), null);
+  assert.ok(await collections.sessions.findOne({ _id: sessionKey(sid) }));
+  assert.equal((await call(new Map([["KARMANCOSID", sessionKey(sid)]]), "/api/auth/me")).status, 401);
+});
+
+test("sessions created before hashing keep working and are upgraded", async () => {
+  const { jar } = await signUp("legacy-session");
+  const { collections } = await getStore();
+  const { _id, version: _version, ...rest } = (await collections.sessions.findOne({ _id: sessionKey(jar.get("KARMANCOSID")!) }))!;
+  await collections.sessions.deleteOne({ _id });
+  await collections.sessions.insertOne({ _id: "legacy-raw-sid", ...rest });
+  assert.equal((await call(new Map([["KARMANCOSID", "legacy-raw-sid"]]), "/api/auth/me")).status, 200);
+  assert.equal(await collections.sessions.findOne({ _id: "legacy-raw-sid" }), null);
+  assert.ok(await collections.sessions.findOne({ _id: sessionKey("legacy-raw-sid") }));
+});
+
+test("registration signs the person in and returns them to the app that asked", async () => {
+  const { client } = await createTestClient();
+  const jar: CookieJar = new Map();
+  const start = await call(jar, authorizePath(client.clientId, "openid", { display: "popup" }));
+  assert.equal(start.headers.get("location"), "/login");
+  assert.equal((await json(await call(jar, "/api/auth/continue"))).display, "popup");
+  const username = `pop-${randomUUID().slice(0, 8)}`;
+  const response = await call(jar, "/api/auth/register", { method: "POST", body: {
+    username, firstName: "Ana", lastName: "Prueba", email: `${username}@example.test`, password: "a-long-sentence-for-tests", continueAuthorization: true,
+  } });
+  assert.match(String((await json(response)).next), /^\/oauth2\/authorize\?.*display=popup/);
+});
+
+test("weak but long passwords are rejected", async () => {
+  const jar: CookieJar = new Map();
+  await initializeCsrf(jar);
+  for (const password of ["aaaaaaaaaaaaaaaa", "password123456", "marianaperez-marianaperez"]) {
+    const response = await call(jar, "/api/auth/register", { method: "POST", body: {
+      username: "marianaperez", firstName: "M", lastName: "P", email: "m@example.test", password,
+    } });
+    assert.equal(response.status, 400, password);
+  }
+});
+
+test("turning a permission down is remembered, and cancelling returns access_denied", async () => {
+  const { jar } = await signUp("consent");
+  const { client } = await createTestClient();
+  const first = await tokensFor(jar, client, "openid profile email", "openid profile");
+  assert.equal(first.scope, "openid profile");
+  assert.equal(first.callback.searchParams.get("iss"), issuerOrigin);
+  const second = await call(jar, authorizePath(client.clientId, "openid profile email"));
+  assert.ok(new URL(second.headers.get("location")!, issuerOrigin).searchParams.get("code"), "must not ask again");
+
+  const other = await createTestClient();
+  await call(jar, authorizePath(other.client.clientId, "openid profile"));
+  const denied = await call(jar, "/oauth2/authorize", { method: "POST", body: new URLSearchParams({
+    _csrf: jar.get("XSRF-TOKEN")!, client_id: other.client.clientId, state: "state-1", decision: "deny",
+  }) });
+  assert.equal(new URL(denied.headers.get("location")!).searchParams.get("error"), "access_denied");
+});
+
+test("auth_time is the sign-in time and max_age asks for a new one", async () => {
+  const { jar } = await signUp("authtime");
+  const { client } = await createTestClient();
+  const signedInAt = new Date(Date.now() - 60 * 60_000);
+  const { collections } = await getStore();
+  await collections.sessions.updateOne({ _id: sessionKey(jar.get("KARMANCOSID")!) }, { $set: { authenticatedAt: signedInAt } });
+  const tokens = await tokensFor(jar, client, "openid");
+  const claims = JSON.parse(Buffer.from(tokens.id_token.split(".")[1], "base64url").toString());
+  assert.equal(claims.auth_time, Math.floor(signedInAt.getTime() / 1000));
+  assert.equal((await call(jar, authorizePath(client.clientId, "openid", { max_age: "300" }))).headers.get("location"), "/login");
+  const silent = await call(jar, authorizePath(client.clientId, "openid", { max_age: "300", prompt: "none" }));
+  assert.equal(new URL(silent.headers.get("location")!).searchParams.get("error"), "login_required");
+});
+
+test("replaying a code revokes the tokens it produced", async () => {
+  const { jar } = await signUp("replay");
+  const { client } = await createTestClient();
+  const tokens = await tokensFor(jar, client, "openid profile");
+  assert.equal((await api(tokens.access_token, "/userinfo")).status, 200);
+  const replay = await tokenCall({ grant_type: "authorization_code", client_id: client.clientId, code: tokens.code, redirect_uri: clientCallback, code_verifier: codeVerifier });
+  assert.equal(replay.status, 400);
+  assert.equal((await api(tokens.access_token, "/userinfo")).status, 401);
+});
+
+test("reusing a rotated refresh token closes the whole grant", async () => {
+  const { jar } = await signUp("refresh");
+  const { client, secret } = await createTestClient({ clientType: "confidential" });
+  const credentials = { id: client.clientId, value: secret! };
+  const { searchParams } = await grantCode(jar, client.clientId, "openid");
+  const first = await json(await tokenCall({ grant_type: "authorization_code", code: searchParams.get("code")!, redirect_uri: clientCallback, code_verifier: codeVerifier }, credentials));
+  const refresh = (token: unknown) => tokenCall({ grant_type: "refresh_token", refresh_token: String(token) }, credentials);
+  const second = await json(await refresh(first.refresh_token));
+  assert.ok(second.refresh_token);
+
+  assert.equal((await refresh(first.refresh_token)).status, 400);
+  const { collections } = await getStore();
+  const { sha256 } = await import("../src/server/identity/security");
+  assert.ok(await collections.authorizations.findOne({ _id: sha256(String(second.refresh_token)) }), "a quick retry is not theft");
+  await collections.authorizations.updateOne({ _id: sha256(String(first.refresh_token)) }, { $set: { consumedAt: new Date(Date.now() - 60_000) } });
+  assert.equal((await refresh(first.refresh_token)).status, 400);
+  assert.equal((await refresh(second.refresh_token)).status, 400, "the newest token of the family must be revoked");
+});
+
+test("editing the origins of an app keeps the identifier of its users", async () => {
+  const { user } = await signUp("sector");
+  const { client } = await createTestClient();
+  const before = await pairwiseSubject(user, client);
+  assert.equal(await pairwiseSubject(user, { ...client, allowedOrigins: ["https://another.example.test"] }), before);
+});
+
+test("account data stays private to each app unless it is shared, and the person can block it", async () => {
+  const { jar, user } = await signUp("data");
+  const writer = await createTestClient({ name: "Escritora" });
+  const reader = await createTestClient({ name: "Lectora" });
+  const write = (await tokensFor(jar, writer.client, "openid data")).access_token;
+  const read = (await tokensFor(jar, reader.client, "openid data.shared")).access_token;
+
+  const created = await api(write, "/api/v1/data/preferences", { method: "PUT", body: { value: { theme: "dark" }, visibility: "shared", label: "Preferencias" }, origin: clientOrigin });
+  assert.equal(created.status, 201, await created.clone().text());
+  assert.equal(created.headers.get("access-control-allow-origin"), clientOrigin);
+  assert.equal((await api(write, "/api/v1/data/secret", { method: "PUT", body: { value: "only-mine" } })).status, 201);
+  assert.deepEqual((await json(await api(write, "/api/v1/data/preferences"))).value, { theme: "dark" });
+
+  const stored = await (await getStore()).collections.accountData.findOne({ userId: user._id, key: "secret" });
+  assert.ok(stored && !stored.valueEncrypted.includes("only-mine"));
+
+  const shared = await json(await api(read, "/api/v1/shared")) as { entries: { key: string; source: { name: string } }[] };
+  assert.deepEqual(shared.entries.map((entry) => [entry.key, entry.source.name]), [["preferences", "Escritora"]]);
+  assert.equal((await api(read, "/api/v1/data")).status, 403, "reading shared data does not open an app's own storage");
+  assert.equal((await api(write, "/api/v1/shared")).status, 403);
+  assert.equal((await api(write, "/api/v1/data/preferences", { method: "PUT", body: { value: 1, if_version: 9 } })).status, 409);
+  assert.equal((await api(write, "/api/v1/data/big", { method: "PUT", body: { value: "x".repeat(70_000) } })).status, 413);
+  assert.equal((await api("not-a-token", "/api/v1/data")).status, 401);
+
+  const mine = await (await call(jar, "/api/account/data")).json() as { id: string; key: string; shared: boolean }[];
+  const entry = mine.find((item) => item.key === "preferences")!;
+  assert.equal((await call(jar, `/api/account/data/${entry.id}`, { method: "PATCH", body: { blocked: true } })).status, 204);
+  assert.deepEqual((await json(await api(read, "/api/v1/shared"))).entries, []);
+
+  const { jar: stranger } = await signUp("stranger");
+  assert.equal((await call(stranger, `/api/account/data/${entry.id}`, { method: "DELETE" })).status, 404);
+});
+
+test("optional details reach an app only with their own permission, and pictures do not expose the account id", async () => {
+  const { jar, user } = await signUp("details");
+  const { client } = await createTestClient();
+  assert.equal((await call(jar, "/api/account/details", { method: "PUT", body: { phone: "600000000" } })).status, 400);
+  assert.equal((await call(jar, "/api/account/details", { method: "PUT", body: { phone: "+34 600 000 000", birthdate: "1999-02-30" } })).status, 400);
+  assert.equal((await call(jar, "/api/account/details", { method: "PUT", body: { phone: "+34 600 000 000" } })).status, 200);
+  await (await getStore()).collections.users.updateOne({ _id: user._id }, { $set: { profilePicture: Buffer.from("img"), profilePictureContentType: "image/png", profilePictureUpdatedAt: new Date() } });
+  const basic = await json(await api((await tokensFor(jar, client, "openid profile")).access_token, "/userinfo"));
+  assert.equal(basic.phone_number, undefined);
+  assert.ok(!String(basic.picture).includes(user._id));
+  assert.equal((await handleIdentityRequest(new Request(String(basic.picture)))).status, 200);
+  const full = await json(await api((await tokensFor(jar, client, "openid phone")).access_token, "/userinfo"));
+  assert.equal(full.phone_number, "+34600000000");
+});
+
+test("anyone can turn on a second factor, and sensitive changes need a recent sign-in", async () => {
+  const { jar, username, password } = await signUp("mfa");
+  const { collections } = await getStore();
+  const age = () => collections.sessions.updateOne({ _id: sessionKey(jar.get("KARMANCOSID")!) }, { $set: { authenticatedAt: new Date(0) } });
+  await age();
+  assert.equal((await json(await call(jar, "/api/auth/mfa/setup"))).code, "reauthentication_required");
+  assert.equal((await call(jar, "/api/auth/reauthenticate", { method: "POST", body: { password: "wrong-password" } })).status, 403);
+  assert.equal((await call(jar, "/api/auth/reauthenticate", { method: "POST", body: { password } })).status, 204);
+  const { secret } = await json(await call(jar, "/api/auth/mfa/setup"));
+  const code = totpForStep(String(secret), Math.floor(Date.now() / 30_000));
+  assert.equal((await call(jar, "/api/auth/mfa/setup/verify", { method: "POST", body: { code } })).status, 200);
+
+  const other: CookieJar = new Map();
+  await initializeCsrf(other);
+  assert.equal((await json(await call(other, "/api/auth/login", { method: "POST", body: { identifier: username, password } }))).requiresMfa, true);
+  assert.equal((await call(other, "/api/auth/me")).status, 403);
+  const next = totpForStep(String(secret), Math.floor(Date.now() / 30_000) + 1);
+  assert.equal((await call(other, "/api/auth/mfa/verify", { method: "POST", body: { code: next } })).status, 200);
+  assert.equal((await call(other, "/api/auth/me")).status, 200);
+  assert.equal((await call(jar, "/api/auth/mfa/disable", { method: "POST", body: {} })).status, 204);
+});
+
+test("changing only the name keeps the session; deleting the account removes everything", async () => {
+  const { jar, user, username } = await signUp("delete");
+  const { client } = await createTestClient();
+  const { access_token: token } = await tokensFor(jar, client, "openid data");
+  await api(token, "/api/v1/data/note", { method: "PUT", body: { value: "x" } });
+  const rename = await call(jar, "/api/account/profile", { method: "PATCH", body: { username, email: user.email, firstName: "Nuevo", lastName: "Nombre" } });
+  assert.equal(rename.status, 200);
+  assert.equal((await json(await call(jar, "/api/auth/me"))).firstName, "Nuevo");
+  const exported = await json(await call(jar, "/api/account/export", { method: "POST", body: {} }));
+  assert.equal((exported.storedData as unknown[]).length, 1);
+  assert.equal((await call(jar, "/api/account", { method: "DELETE", body: { confirmation: "otro" } })).status, 400);
+  assert.equal((await call(jar, "/api/account", { method: "DELETE", body: { confirmation: username } })).status, 204);
+  const { collections } = await getStore();
+  assert.equal(await collections.users.countDocuments({ _id: user._id }), 0);
+  assert.equal(await collections.accountData.countDocuments({ userId: user._id }), 0);
+  assert.equal((await api(token, "/userinfo")).status, 401);
+  const again = await call(await (async () => { const fresh: CookieJar = new Map(); await initializeCsrf(fresh); return fresh; })(), "/api/auth/register", {
+    method: "POST", body: { username, firstName: "Otra", lastName: "Vez", email: user.email, password: "a-long-sentence-for-tests" },
+  });
+  assert.equal(again.status, 201, "the username and email are free again");
+});
+
+test("an approved request creates the client for its owner, and pausing it stops access", async () => {
+  const developer = await signUp("dev");
+  const request = await call(developer.jar, "/api/public/applications", { method: "POST", body: {
+    name: "Mi app", contactEmail: "dev@example.test", description: "Una app de prueba", clientType: "confidential", redirectUris: [clientCallback], scopes: ["profile", "data"],
+  } });
+  assert.equal(request.status, 202);
+  const { collections } = await getStore();
+  const application = await collections.applications.findOne({ ownerId: developer.user._id });
+  assert.ok(application);
+
+  const admin = await signUp("boss");
+  await collections.users.updateOne({ _id: admin.user._id }, { $set: { role: "ADMIN" } });
+  await collections.sessions.updateOne({ _id: sessionKey(admin.jar.get("KARMANCOSID")!) }, { $set: { mfaVerifiedAt: new Date() } });
+  const approved = await call(admin.jar, `/api/admin/applications/${application._id}`, { method: "PATCH", body: { status: "APPROVED" } });
+  assert.equal(approved.status, 200, await approved.clone().text());
+
+  const [integration] = await (await call(developer.jar, "/api/account/integrations")).json() as { id: string; clientId: string; status: string; scopes: string[] }[];
+  assert.equal(integration.status, "ACTIVE");
+  assert.deepEqual(integration.scopes, ["openid", "profile", "data"]);
+  assert.equal(typeof (await json(await call(developer.jar, `/api/account/integrations/${integration.id}/secret`, { method: "POST", body: {} }))).secret, "string");
+  assert.equal((await call(admin.jar, `/api/account/integrations/${integration.id}/secret`, { method: "POST", body: {} })).status, 404);
+
+  assert.equal((await call(admin.jar, `/api/admin/clients/${integration.id}/status`, { method: "PATCH", body: { disabled: true } })).status, 204);
+  assert.equal((await call(developer.jar, authorizePath(integration.clientId, "openid"))).status, 400);
+});
+
+test("browser apps can preflight UserInfo and the data API only from their registered origin", async () => {
+  const { client } = await createTestClient();
+  assert.ok(client);
+  for (const path of ["/userinfo", "/oauth2/token", "/api/v1/data/x"]) {
+    const ok = await call(new Map(), path, { method: "OPTIONS", origin: clientOrigin });
+    assert.equal(ok.headers.get("access-control-allow-origin"), clientOrigin, path);
+    assert.equal((await call(new Map(), path, { method: "OPTIONS", origin: "https://attacker.example" })).status, 403);
+  }
 });
 
 after(async () => {

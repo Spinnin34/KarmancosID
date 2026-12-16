@@ -1,6 +1,8 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { compactVerify, importPKCS8, importSPKI, SignJWT, jwtVerify, calculateJwkThumbprint } from "jose";
+import { identityClaims } from "./claims";
+import { passwordProblem } from "./password-policy";
 import { HttpError, type IdentityUser, type OAuthClient } from "./types";
 
 export const randomToken = (bytes = 32) => randomBytes(bytes).toString("base64url");
@@ -25,7 +27,7 @@ export function validateIdentity(input: Record<string, unknown>, includePassword
   if (!lastName || lastName.length > 80) return "Escribe un primer apellido de hasta 80 caracteres.";
   if (secondLastName.length > 80) return "El segundo apellido debe tener 80 caracteres o menos.";
   if (!emailRegex(email)) return "Escribe un correo electrónico válido.";
-  if (includePassword && (password.length < 12 || password.length > 128)) return "La contraseña debe tener entre 12 y 128 caracteres.";
+  if (includePassword) return passwordProblem(password, { username, email });
   return null;
 }
 
@@ -77,12 +79,22 @@ export function validateOrigins(values: unknown): string[] {
   }));
 }
 
+/** Public pages shown on the consent screen. Empty means "not provided". */
+export function validatePublicUrl(value: unknown): string | undefined {
+  if (value == null || value === "") return undefined;
+  try {
+    const url = new URL(String(value).trim());
+    if (url.protocol !== "https:" || url.username || url.password || url.href.length > 500) throw new Error("unsupported");
+    return url.href;
+  } catch { throw new HttpError(400, "Las páginas públicas del sitio deben empezar por https://."); }
+}
+
 function normalizeUnique(values: string[]): string[] {
   return [...new Set(values)];
 }
 
 export function safeNextPath(value: string | null | undefined): string {
-  if (!value || !value.startsWith("/") || value.startsWith("//")) return "/cuenta";
+  if (!value || !value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\")) return "/cuenta";
   try {
     const url = new URL(value, "https://karmancos.invalid");
     return url.origin === "https://karmancos.invalid" ? url.pathname + url.search + url.hash : "/cuenta";
@@ -151,30 +163,21 @@ export async function signAccessToken(user: IdentityUser, client: OAuthClient, s
     .sign(key);
 }
 
-export async function signIdToken(user: IdentityUser, client: OAuthClient, scopes: string[], nonce?: string, now = new Date()) {
+export interface AuthenticationEvent { time: Date; methods?: string[] }
+
+export async function signIdToken(
+  user: IdentityUser, client: OAuthClient, scopes: string[], nonce?: string, authentication?: AuthenticationEvent, now = new Date(),
+) {
   const jwk = await signingJwks();
   const key = await getPrivateKey();
   const timestamp = Math.floor(now.getTime() / 1000);
-  const claims: Record<string, unknown> = { auth_time: timestamp };
-  if (nonce) claims.nonce = nonce;
-  if (scopes.includes("profile")) {
-    claims.name = user.displayName;
-    claims.preferred_username = user.username;
-    claims.given_name = user.firstName;
-    claims.family_name = [user.lastName, user.secondLastName].filter(Boolean).join(" ");
-    if (user.role === "ADMIN") claims.role = "ADMIN";
-    if (user.profilePicture && user.profilePictureContentType && user.profilePictureUpdatedAt) {
-      const pictureUrl = new URL(
-        `/api/public/users/${encodeURIComponent(user._id)}/picture?v=${new Date(user.profilePictureUpdatedAt).getTime()}`,
-        getIssuer(),
-      );
-      claims.picture = pictureUrl.toString();
-    }
-  }
-  if (scopes.includes("email")) {
-    claims.email = user.email;
-    claims.email_verified = Boolean(user.emailVerified);
-  }
+  const claims: Record<string, unknown> = {
+    // When the person proved who they are, not when this token was issued: apps rely on it for sensitive steps.
+    auth_time: Math.floor((authentication?.time ?? now).getTime() / 1000),
+    ...(authentication?.methods?.length ? { amr: authentication.methods } : {}),
+    ...(nonce ? { nonce } : {}),
+    ...identityClaims(user, client, scopes, getIssuer()),
+  };
   return new SignJWT(claims)
     .setProtectedHeader({ alg: "RS256", kid: jwk.kid, typ: "JWT" })
     .setIssuer(getIssuer())
@@ -234,9 +237,17 @@ export function getIssuer(): string {
 export async function pairwiseSubject(user: IdentityUser, client: OAuthClient) {
   const secret = process.env.KARMANCOS_SUBJECT_HMAC_SECRET;
   if (!secret || secret.length < 32) throw new Error("Identity subject signing secret is missing or too short.");
+  const sector = client.sectorIdentifier || sectorIdentifier(client);
+  return createHmac("sha256", secret).update(`${sector}\0${user._id}`).digest("base64url");
+}
+
+/**
+ * Groups the `sub` values an app receives. It used to be read from the addresses on every sign-in, so editing an origin
+ * silently gave everyone a new `sub`. Clients now store it once; this only fills the gap for older records.
+ */
+export function sectorIdentifier(client: Pick<OAuthClient, "allowedOrigins" | "redirectUris" | "clientId">): string {
   const redirectHosts = client.redirectUris.map((uri) => {
     try { return new URL(uri).hostname; } catch { return null; }
   }).filter((host): host is string => Boolean(host)).sort();
-  const sector = client.allowedOrigins?.slice().sort()[0] || redirectHosts[0] || client.clientId;
-  return createHmac("sha256", secret).update(`${sector}\0${user._id}`).digest("base64url");
+  return client.allowedOrigins?.slice().sort()[0] || redirectHosts[0] || client.clientId;
 }

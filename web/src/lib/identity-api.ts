@@ -7,7 +7,7 @@ export interface IdentityRequestInit extends Omit<RequestInit, "body"> {
 }
 
 export class IdentityApiError extends Error {
-  constructor(message: string, public readonly status: number) {
+  constructor(message: string, public readonly status: number, public readonly code = "") {
     super(message);
     this.name = "IdentityApiError";
   }
@@ -44,7 +44,7 @@ export async function identityApi<T>(path: string, init: IdentityRequestInit = {
       return await handlePreviewRequest(path, { ...init, method }) as T;
     } catch (cause) {
       if (cause instanceof PreviewApiError) {
-        throw new IdentityApiError(cause.message, cause.status);
+        throw new IdentityApiError(cause.message, cause.status, cause.code);
       }
       throw cause;
     }
@@ -65,6 +65,11 @@ export async function identityApi<T>(path: string, init: IdentityRequestInit = {
   }
 
   const response = await fetch(path, { ...init, method, headers, body, credentials: "same-origin" });
+  if (path.startsWith("/api/auth/") && method !== "GET") {
+    // Signing in or out rotates the session, and the old token stops working with it.
+    csrfToken = undefined;
+    csrfRequest = undefined;
+  }
   if (response.status === 204) return undefined as T;
   const contentType = response.headers.get("content-type") || "";
   const data: unknown = contentType.includes("application/json")
@@ -75,12 +80,8 @@ export async function identityApi<T>(path: string, init: IdentityRequestInit = {
       ? data.message
       : "No se pudo completar la solicitud.";
     if (response.status === 403) csrfToken = undefined;
-    throw new IdentityApiError(message, response.status);
-  }
-  if (path === "/api/auth/login") {
-    // Login rotates the session and CSRF cookie; discard the anonymous-session token.
-    csrfToken = undefined;
-    csrfRequest = undefined;
+    const code = typeof data === "object" && data !== null && "code" in data && typeof data.code === "string" ? data.code : "";
+    throw new IdentityApiError(message, response.status, code);
   }
   return data as T;
 }

@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { getStore } from "./storage";
-import { addSessionCookies, clearAuthCookies, loadSession, requireAuthenticated, requireCsrf, rotateSession } from "./session";
+import { addSessionCookies, clearAuthCookies, loadSession, needsSecondFactor, requireAuthenticated, requireCsrf } from "./session";
+import { completeSignIn, destinationFor, keepAuthorization } from "./sign-in";
 import { consumeRateLimit, logAudit } from "./operations";
-import { createUser, findUserByEmail, findUserByIdentifier, userResponse } from "./user-repository";
-import { authorizationPath, isAuthorizationRequestCurrent } from "./auth-flow";
+import { createUser, findUserByEmail, findUserByIdentifier, pictureUrl, userResponse } from "./user-repository";
+import { isAuthorizationRequestCurrent } from "./auth-flow";
 import { logoutIdentitySession } from "./logout";
 import { json, empty, readJson, requireString } from "./http";
-import { normalizeEmail, normalizeIdentifier, safeNextPath, validateIdentity } from "./security";
+import { normalizeEmail, normalizeIdentifier, validateIdentity } from "./security";
 import { HttpError } from "./types";
 import { hasLegacyPasswordHash, hashPassword, verifyPassword } from "./password";
 
@@ -25,15 +26,26 @@ export async function authEndpoint(request: Request, path: string): Promise<Resp
 
   if (path === "/api/auth/continue" && method === "GET") {
     const context = await loadSession(request);
-    const pending = context?.session.requestedAuthorization;
-    if (!isAuthorizationRequestCurrent(pending)) return json({ requested: false, name: "", domain: "" });
-    const { collections } = await getStore();
-    const client = await collections.clients.findOne({ clientId: pending.clientId });
-    if (!client) return json({ requested: false, name: "", domain: "" });
-    const domain = (() => { try { return new URL(client.redirectUris[0]).hostname; } catch { return ""; } })();
     const headers = new Headers();
     if (context) addSessionCookies(headers, context);
-    return json({ requested: true, name: client.clientName, domain }, 200, headers);
+    const requested = context?.session.requestedAuthorization;
+    const pending = isAuthorizationRequestCurrent(requested) ? requested : undefined;
+    const { collections } = await getStore();
+    const client = pending ? await collections.clients.findOne({ clientId: pending.clientId, disabled: { $ne: true } }) : null;
+    let domain = "";
+    try { if (client) domain = new URL(client.redirectUris[0]).hostname; } catch { /* invalid legacy URI */ }
+
+    const user = context?.user;
+    const complete = Boolean(user && (!needsSecondFactor(user) || context?.session.mfaVerifiedAt));
+    return json({
+      requested: Boolean(client), name: client?.clientName ?? "", domain,
+      display: pending?.display ?? "page", loginHint: pending?.loginHint ?? "",
+      // Offered as "continue as…" unless the app insisted on a fresh sign-in.
+      account: user && context && complete && !pending?.forceLogin ? {
+        displayName: user.displayName, email: user.email, username: user.username, picture: pictureUrl(user),
+        next: destinationFor(context, user),
+      } : null,
+    }, 200, headers);
   }
 
   if (path === "/api/auth/register" && method === "POST") {
@@ -54,13 +66,16 @@ export async function authEndpoint(request: Request, path: string): Promise<Resp
     const byUsername = await collections.users.findOne({ username });
     if (existing || byUsername) throw new HttpError(409, "No se pudo crear la cuenta con esos datos.");
 
-    await createUser({
+    const user = await createUser({
       email, username, firstName: String(input.firstName), lastName: String(input.lastName),
       secondLastName: typeof input.secondLastName === "string" ? input.secondLastName : "",
       passwordHash: await hashPassword(String(input.password)), role: "USER",
     });
-    await logAudit(email, "account.created", email);
-    return json({ message: "Cuenta creada. Ya puedes iniciar sesión." }, 201);
+    // The password was just chosen here, so asking for it again would add a step and no security.
+    keepAuthorization(session, input.continueAuthorization === true);
+    return completeSignIn(request, session, user, {
+      methods: ["pwd"], status: 201, audit: "account.created", extra: { message: "Cuenta creada." },
+    });
   }
 
   if (path === "/api/auth/login" && method === "POST") {
@@ -69,16 +84,14 @@ export async function authEndpoint(request: Request, path: string): Promise<Resp
     const input = await readJson(request);
     const identifier = normalizeIdentifier(String(input.identifier ?? input.email ?? ""));
     const password = requireString(input.password, "password", 128);
-    const requestedAuthorization = context?.session.requestedAuthorization;
-    const pendingAuthorization = input.continueAuthorization === true
-      && isAuthorizationRequestCurrent(requestedAuthorization)
-      ? requestedAuthorization
-      : undefined;
-    if (context) {
-      if (pendingAuthorization) context.session.requestedAuthorization = pendingAuthorization;
-      else delete context.session.requestedAuthorization;
-    }
-    const rate = await consumeRateLimit(request, "login", identifier, 6, 15 * 60_000);
+    keepAuthorization(context, input.continueAuthorization === true);
+    const limits = await Promise.all([
+      consumeRateLimit(request, "login", identifier, 6, 15 * 60_000),
+      // One address trying many accounts, and many addresses trying one account.
+      consumeRateLimit(request, "login-ip", "all", 40, 15 * 60_000),
+      consumeRateLimit(request, "login-account", identifier, 60, 15 * 60_000, { perIp: false }),
+    ]);
+    const rate = { allowed: limits.every((limit) => limit.allowed), retryAfterSeconds: Math.max(...limits.map((limit) => limit.allowed ? 0 : limit.retryAfterSeconds)) };
     if (!rate.allowed) {
       return json({ message: "Demasiados intentos. Espera un poco antes de volver a probar." }, 429, { "Retry-After": String(rate.retryAfterSeconds) });
     }
@@ -95,22 +108,20 @@ export async function authEndpoint(request: Request, path: string): Promise<Resp
       await collections.users.updateOne({ _id: user._id, passwordHash: user.passwordHash }, { $set: { passwordHash: upgradedHash } });
     }
 
-    const current = context ?? await loadSession(request, true);
-    if (!current) throw new Error("Could not create identity session.");
-    const nextContext = await rotateSession(request, current, user);
-    const headers = new Headers();
-    addSessionCookies(headers, nextContext);
-    if (user.role === "ADMIN") {
-      if (user.mfaEnabledAt && user.mfaTotpSecretEncrypted) {
-        return json({ requiresMfa: true }, 200, headers);
-      }
-      return json({ requiresMfaSetup: true, next: "/configurar-2fa" }, 200, headers);
-    }
-    const next = pendingAuthorization
-      ? authorizationPath(pendingAuthorization)
-      : "/cuenta";
-    await logAudit(user.email, "account.signed_in", user.email);
-    return json({ next: safeNextPath(next) }, 200, headers);
+    return completeSignIn(request, context, user, { methods: ["pwd"] });
+  }
+
+  if (path === "/api/auth/reauthenticate" && method === "POST") {
+    const context = await loadSession(request);
+    requireCsrf(request, context);
+    requireAuthenticated(context);
+    const password = requireString((await readJson(request)).password, "password", 128);
+    const rate = await consumeRateLimit(request, "reauthenticate", context.user._id, 10, 15 * 60_000, { perIp: false });
+    if (!rate.allowed) throw new HttpError(429, "Demasiados intentos. Espera antes de volver a probar.");
+    if (!await verifyPassword(password, context.user.passwordHash)) throw new HttpError(403, "La contraseña no es correcta.", "invalid_password");
+    const { collections } = await getStore();
+    await collections.sessions.updateOne({ _id: context.session._id }, { $set: { authenticatedAt: new Date() } });
+    return empty();
   }
 
   if (path === "/api/auth/me" && method === "GET") {

@@ -4,7 +4,7 @@ interface PreviewRequestInit {
 }
 
 export class PreviewApiError extends Error {
-  constructor(message: string, public readonly status = 400) {
+  constructor(message: string, public readonly status = 400, public readonly code = "") {
     super(message);
     this.name = "PreviewApiError";
   }
@@ -21,6 +21,11 @@ type PreviewClient = {
   backchannelLogoutUri: string;
   secretAvailable: boolean;
   scopes: string[];
+  disabled: boolean;
+  homepageUrl: string;
+  privacyPolicyUrl: string;
+  termsUrl: string;
+  description: string;
   createdAt: string;
 };
 
@@ -32,6 +37,8 @@ type PreviewApplication = {
   clientType: "public" | "confidential";
   redirectUris: string[];
   postLogoutRedirectUris: string[];
+  backchannelLogoutUri: string;
+  scopes: string[];
   status: "PENDING" | "APPROVED" | "REJECTED";
   submittedAt: string;
   reviewedAt: string | null;
@@ -51,6 +58,9 @@ const demoUser = {
   lastName: "Martín",
   secondLastName: "Soler",
   picture: null,
+  mfaEnabled: true,
+  createdAt: yesterday,
+  details: { phone: "+34600000000", locale: "es", bio: "Diseño y fotografía.", address: { locality: "Valencia", country: "España" } },
 };
 
 let clients: PreviewClient[] = [
@@ -65,6 +75,7 @@ let clients: PreviewClient[] = [
     backchannelLogoutUri: "",
     secretAvailable: false,
     scopes: ["openid", "profile", "email"],
+    disabled: false, homepageUrl: "", privacyPolicyUrl: "", termsUrl: "", description: "",
     createdAt: yesterday,
   },
   {
@@ -78,6 +89,7 @@ let clients: PreviewClient[] = [
     backchannelLogoutUri: "",
     secretAvailable: true,
     scopes: ["openid", "profile"],
+    disabled: false, homepageUrl: "", privacyPolicyUrl: "", termsUrl: "", description: "",
     createdAt: now,
   },
 ];
@@ -91,6 +103,7 @@ let applications: PreviewApplication[] = [
     clientType: "public",
     redirectUris: ["https://northstar.example.test/auth/callback"],
     postLogoutRedirectUris: ["https://northstar.example.test/"],
+    backchannelLogoutUri: "", scopes: ["openid", "profile", "email"],
     status: "PENDING",
     submittedAt: now,
     reviewedAt: null,
@@ -103,6 +116,7 @@ let applications: PreviewApplication[] = [
     clientType: "confidential",
     redirectUris: ["https://atelier.example.test/identity/return"],
     postLogoutRedirectUris: [],
+    backchannelLogoutUri: "", scopes: ["openid", "profile", "data"],
     status: "APPROVED",
     submittedAt: yesterday,
     reviewedAt: now,
@@ -120,6 +134,7 @@ let users = [
     role: "ADMIN",
     active: true,
     picture: null,
+    mfaEnabled: false,
     createdAt: yesterday,
   },
   {
@@ -132,6 +147,7 @@ let users = [
     role: "USER",
     active: true,
     picture: null,
+    mfaEnabled: false,
     createdAt: now,
   },
   {
@@ -144,29 +160,44 @@ let users = [
     role: "USER",
     active: false,
     picture: null,
+    mfaEnabled: false,
     createdAt: yesterday,
   },
 ];
 
 let accountSessions = [
-  { reference: "preview-session-current", current: true, createdAt: now, lastAccessedAt: now },
-  { reference: "preview-session-laptop", current: false, createdAt: yesterday, lastAccessedAt: now },
+  { reference: "preview-session-current", current: true, device: "Chrome en Windows", createdAt: now, lastAccessedAt: now },
+  { reference: "preview-session-laptop", current: false, device: "Safari en iPhone", createdAt: yesterday, lastAccessedAt: now },
 ];
 
 let adminSessions = [
-  { reference: "preview-session-current", email: "lucia@karmancos.test", createdAt: now, lastAccessedAt: now },
-  { reference: "preview-session-daniel", email: "daniel@karmancos.test", createdAt: yesterday, lastAccessedAt: now },
+  { reference: "preview-session-current", email: "lucia@karmancos.test", device: "Chrome en Windows", createdAt: now, lastAccessedAt: now },
+  { reference: "preview-session-daniel", email: "daniel@karmancos.test", device: "Firefox en Linux", createdAt: yesterday, lastAccessedAt: now },
 ];
 
 let connectedApps = [
-  { id: "connected-atlas", name: "Atlas Workspace", scopes: ["profile", "email"] },
-  { id: "connected-atelier", name: "Atelier Archive", scopes: ["profile"] },
+  { id: "connected-atlas", name: "Atlas Workspace", domain: "atlas.example.test", homepageUrl: "", connectedAt: yesterday, scopes: ["openid", "profile", "email", "data"] },
+  { id: "connected-atelier", name: "Atelier Archive", domain: "atelier.example.test", homepageUrl: "", connectedAt: now, scopes: ["openid"] },
 ];
 
 const activity = [
-  { id: "activity-one", actor: "Lucía Martín", action: "client.created", subject: "Atlas Workspace", occurredAt: now },
-  { id: "activity-two", actor: "Daniel Costa", action: "account.signed_in", subject: "Karmancos ID", occurredAt: yesterday },
-  { id: "activity-three", actor: "Lucía Martín", action: "account.profile_changed", subject: "", occurredAt: yesterday },
+  { id: "activity-one", actor: "lucia@karmancos.test", device: "Chrome en Windows", action: "client.created", subject: "Atlas Workspace", occurredAt: now },
+  { id: "activity-two", actor: "daniel@karmancos.test", device: "Chrome en Windows", action: "account.signed_in", subject: "Karmancos ID", occurredAt: yesterday },
+  { id: "activity-three", actor: "lucia@karmancos.test", device: "Chrome en Windows", action: "account.profile_changed", subject: "", occurredAt: yesterday },
+];
+
+let passkeys = [
+  { id: "preview-passkey", name: "Portátil", synced: true, createdAt: yesterday, lastUsedAt: now as string | null },
+];
+
+let storedData = [
+  { id: "preview-data-theme", app: "Atlas Workspace", key: "preferences", label: "Preferencias", value: { theme: "dark", columns: 3 } as unknown, bytes: 34, shared: false, blocked: false, updatedAt: now },
+  { id: "preview-data-level", app: "Atelier Archive", key: "level", label: "Nivel", value: 12 as unknown, bytes: 2, shared: true, blocked: false, updatedAt: yesterday },
+];
+
+const integrations = [
+  { id: "preview-integration", name: "Mi portafolio", status: "ACTIVE", clientId: "kmc_portfolio_preview", clientType: "confidential", redirectUris: ["https://portfolio.example.test/callback"], scopes: ["openid", "profile"], createdAt: now },
+  { id: "preview-integration-pending", name: "Agenda", status: "PENDING", redirectUris: ["https://agenda.example.test/callback"], scopes: ["openid"], createdAt: now },
 ];
 
 function currentPreviewState(): string {
@@ -225,7 +256,10 @@ export async function handlePreviewRequest(path: string, init: PreviewRequestIni
   }
 
   if (pathname === "/api/auth/continue" && method === "GET") {
-    return { requested: true, name: "Atlas Workspace", domain: "atlas.example.test" };
+    return {
+      requested: true, name: "Atlas Workspace", domain: "atlas.example.test",
+      account: state === "account" ? { displayName: demoUser.displayName, email: demoUser.email, picture: null, next: "/cuenta#home" } : null,
+    };
   }
   if (pathname === "/api/auth/me" && method === "GET") return { ...demoUser };
   if (pathname === "/api/auth/login" && method === "POST") {
@@ -250,6 +284,7 @@ export async function handlePreviewRequest(path: string, init: PreviewRequestIni
       recoveryCodes: ["K4RM-8P2D", "N7QX-3L5M", "R2VW-9C6A", "T5HJ-4B8F", "Y3KD-7M2P", "C8LA-5R9W"],
     };
   }
+  if ((pathname === "/api/auth/mfa/recovery-codes") && method === "POST") return { recoveryCodes: ["K4RM-8P2D", "N7QX-3L5M", "R2VW-9C6A", "T5HJ-4B8F"] };
   if (pathname === "/api/auth/logout" && method === "POST") return undefined;
 
   if (pathname === "/api/public/clients/demo-client" && method === "GET") {
@@ -259,6 +294,21 @@ export async function handlePreviewRequest(path: string, init: PreviewRequestIni
   if (pathname === "/api/public/applications" && method === "POST") {
     return { message: "Vista previa: la solicitud se ha simulado correctamente." };
   }
+
+  if (pathname === "/api/account/security" && method === "GET") {
+    return { passkeys: passkeys.length, sessions: accountSessions.length, mfaEnabled: true, mfaRequired: true, recoveryCodesLeft: 8, passwordChangedAt: yesterday };
+  }
+  if (pathname === "/api/account/activity" && method === "GET") return isEmptyScenario() ? [] : activity.filter((event) => event.action.startsWith("account."));
+  if (pathname === "/api/account/details" && method === "PUT") return { message: "Vista previa.", details: body };
+  if (pathname === "/api/account/passkeys" && method === "GET") return isEmptyScenario() ? [] : passkeys;
+  if (pathname.startsWith("/api/account/passkeys/") && method === "DELETE") { passkeys = passkeys.filter((item) => !pathname.endsWith(item.id)); return undefined; }
+  if (pathname.startsWith("/api/account/passkeys/") && method === "PATCH") { passkeys = passkeys.map((item) => pathname.endsWith(item.id) ? { ...item, name: String(body.name) } : item); return undefined; }
+  if (pathname === "/api/account/data" && method === "GET") return isEmptyScenario() ? [] : storedData;
+  if (pathname.startsWith("/api/account/data/") && method === "DELETE") { storedData = storedData.filter((item) => !pathname.endsWith(item.id)); return undefined; }
+  if (pathname.startsWith("/api/account/data/") && method === "PATCH") { storedData = storedData.map((item) => pathname.endsWith(item.id) ? { ...item, blocked: Boolean(body.blocked) } : item); return undefined; }
+  if (pathname === "/api/account/integrations" && method === "GET") return isEmptyScenario() ? [] : integrations;
+  if (pathname.startsWith("/api/account/integrations/") && method === "POST") return { secret: "preview-only-not-a-valid-secret" };
+  if (pathname === "/api/account/export" && method === "POST") return { account: demoUser, storedData };
 
   if (pathname === "/api/account/sessions" && method === "GET") {
     return isEmptyScenario() ? [] : accountSessions;
@@ -281,7 +331,7 @@ export async function handlePreviewRequest(path: string, init: PreviewRequestIni
     return undefined;
   }
   if (pathname === "/api/account/profile" && method === "PATCH") {
-    return { message: "Vista previa: el perfil se ha actualizado en memoria." };
+    return { message: "Vista previa: el perfil se ha actualizado en memoria.", user: { ...demoUser, ...body } };
   }
   if (pathname === "/api/account/password" && method === "POST") {
     return { message: "Vista previa: la contraseña se ha actualizado en memoria." };
@@ -295,8 +345,8 @@ export async function handlePreviewRequest(path: string, init: PreviewRequestIni
 
   if (pathname === "/api/admin/overview" && method === "GET") {
     return isEmptyScenario()
-      ? { accounts: 0, clients: 0, activeSessions: 0 }
-      : { accounts: users.length, clients: clients.length, activeSessions: adminSessions.length };
+      ? { accounts: 0, clients: 0, activeSessions: 0, pendingApplications: 0, passkeyAccounts: 0, secondFactorAccounts: 0 }
+      : { accounts: users.length, clients: clients.length, activeSessions: adminSessions.length, pendingApplications: applications.filter((item) => item.status === "PENDING").length, passkeyAccounts: 1, secondFactorAccounts: 2 };
   }
   if (pathname === "/api/admin/clients" && method === "GET") return previewClients();
   if (pathname === "/api/admin/clients" && method === "POST") {
@@ -314,6 +364,7 @@ export async function handlePreviewRequest(path: string, init: PreviewRequestIni
       backchannelLogoutUri: String(body.backchannelLogoutUri || ""),
       secretAvailable: clientType === "confidential",
       scopes: ["openid", "profile"],
+      disabled: false, homepageUrl: "", privacyPolicyUrl: "", termsUrl: "", description: "",
       createdAt: new Date().toISOString(),
     };
     clients = [...clients, created];
@@ -346,6 +397,11 @@ export async function handlePreviewRequest(path: string, init: PreviewRequestIni
     } : client);
     return { message: "Vista previa: datos y tipo actualizados en memoria.", clientType, secretAvailable: clientType === "confidential" };
   }
+  const clientStatusMatch = pathname.match(/^\/api\/admin\/clients\/([^/]+)\/status$/);
+  if (clientStatusMatch && method === "PATCH") {
+    clients = clients.map((client) => client.id === clientStatusMatch[1] ? { ...client, disabled: Boolean(body.disabled) } : client);
+    return undefined;
+  }
   if (adminClientMatch && method === "DELETE") {
     clients = clients.filter((client) => client.id !== decodeURIComponent(adminClientMatch[1]));
     return undefined;
@@ -359,18 +415,21 @@ export async function handlePreviewRequest(path: string, init: PreviewRequestIni
       : application);
     return applications.find((application) => application.id === id);
   }
-  if (pathname === "/api/admin/users" && method === "GET") return previewUsers();
+  if (pathname === "/api/admin/users" && method === "GET") {
+    const query = (requestUrl.searchParams.get("q") ?? "").toLowerCase();
+    return previewUsers().filter((user) => `${user.displayName} ${user.username} ${user.email}`.toLowerCase().includes(query));
+  }
   const userAccessMatch = pathname.match(/^\/api\/admin\/users\/([^/]+)\/access$/);
   if (userAccessMatch && method === "PATCH") {
     const id = decodeURIComponent(userAccessMatch[1]);
     users = users.map((user) => user.id === id ? { ...user, ...body } : user);
-    return { message: "Vista previa: acceso actualizado en memoria." };
+    return users.find((user) => user.id === id);
   }
   const userProfileMatch = pathname.match(/^\/api\/admin\/users\/([^/]+)\/profile$/);
   if (userProfileMatch && method === "PATCH") {
     const id = decodeURIComponent(userProfileMatch[1]);
     users = users.map((user) => user.id === id ? { ...user, ...body } : user);
-    return { message: "Vista previa: perfil actualizado en memoria." };
+    return users.find((user) => user.id === id);
   }
   if (pathname === "/api/admin/sessions" && method === "GET") return previewSessions();
   const adminSessionMatch = pathname.match(/^\/api\/admin\/sessions\/([^/]+)$/);

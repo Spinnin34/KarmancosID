@@ -1,162 +1,64 @@
 <script setup lang="ts">
-import { ref } from "vue";
-import { ArrowRight } from "@lucide/vue";
+import { onMounted, ref } from "vue";
 import Button from "@/components/ui/Button.vue";
 import Input from "@/components/ui/Input.vue";
+import AuthFrame from "./AuthFrame.vue";
+import PasswordField from "./PasswordField.vue";
+import { errorText, safePath } from "@/lib/format";
 import { identityApi } from "@/lib/identity-api";
+import { useReady } from "@/lib/resource";
 
+const ready = useReady();
 const username = ref("");
 const firstName = ref("");
 const lastName = ref("");
-const secondLastName = ref("");
 const email = ref("");
 const password = ref("");
-const confirmation = ref("");
-const loading = ref(false);
-const message = ref("");
+const busy = ref(false);
+const error = ref("");
+const appName = ref("");
+
+onMounted(async () => {
+  if (new URLSearchParams(location.search).get("continue") !== "1") return;
+  const context = await identityApi<{ requested: boolean; name: string }>("/api/auth/continue").catch(() => null);
+  if (context?.requested) appName.value = context.name;
+});
+
 async function submit() {
-  message.value = "";
-
-  const emailInput = document.getElementById("register-email") as HTMLInputElement | null;
-  if (emailInput && !emailInput.checkValidity()) {
-    emailInput.reportValidity();
-    return;
-  }
-  if (!/^[a-zA-Z0-9._-]{3,32}$/.test(username.value.trim())) {
-    message.value = "El usuario debe tener entre 3 y 32 caracteres: letras, números, punto, guion o guion bajo.";
-    return;
-  }
-  if (!firstName.value.trim() || !lastName.value.trim()) {
-    message.value = "Escribe tu nombre y tu primer apellido.";
-    return;
-  }
-  if (password.value.length < 12) {
-    message.value = "Usa una contraseña de 12 caracteres o más.";
-    return;
-  }
-  if (password.value !== confirmation.value) {
-    message.value = "Las contraseñas no coinciden.";
-    return;
-  }
-
-  loading.value = true;
+  error.value = "";
+  busy.value = true;
   try {
-    await identityApi("/api/auth/register", {
-      method: "POST",
-      body: {
-        username: username.value.trim().toLowerCase(),
-        firstName: firstName.value.trim(),
-        lastName: lastName.value.trim(),
-        secondLastName: secondLastName.value.trim(),
-        email: email.value.trim().toLowerCase(),
-        password: password.value
-      }
-    });
-    window.location.assign("/login?created=1");
+    const result = await identityApi<{ next?: string }>("/api/auth/register", { method: "POST", body: {
+      username: username.value.trim().toLowerCase(), firstName: firstName.value.trim(), lastName: lastName.value.trim(),
+      email: email.value.trim().toLowerCase(), password: password.value, continueAuthorization: Boolean(appName.value),
+    } });
+    location.assign(safePath(result.next, "/cuenta"));
   } catch (cause) {
-    message.value = cause instanceof Error ? cause.message : "No se pudo crear la cuenta con esos datos.";
-  } finally {
-    loading.value = false;
+    error.value = errorText(cause, "No se pudo crear la cuenta con esos datos.");
+    busy.value = false;
   }
 }
 </script>
 
 <template>
-  <form class="auth-form register-form" novalidate @submit.prevent="submit">
-    <div class="form-heading">
-      <h2>Empieza aquí</h2>
-      <p>Crea una cuenta para usarla en todos tus sitios conectados.</p>
-    </div>
-    <div class="register-fields">
-      <div class="register-field">
-        <Input
-          id="register-username"
-          v-model="username"
-          label="Usuario"
-          type="text"
-          autocomplete="username"
-          placeholder="tuusuario"
-          minlength="3"
-          maxlength="32"
-          autocapitalize="none"
-          spellcheck="false"
-          required
-        />
+  <AuthFrame title="Crea tu cuenta">
+    <template #lead>
+      <template v-if="appName">para continuar en <strong>{{ appName }}</strong></template>
+      <template v-else>Una sola cuenta para todos los servicios Karmancos.</template>
+    </template>
+    <form class="auth-form" @submit.prevent="submit">
+      <fieldset class="form-fields" :disabled="!ready">
+      <div class="field-pair">
+        <Input id="register-first-name" v-model="firstName" label="Nombre" autocomplete="given-name" maxlength="80" required />
+        <Input id="register-last-name" v-model="lastName" label="Apellido" autocomplete="family-name" maxlength="80" required />
       </div>
-      <div class="register-field">
-        <Input
-          id="register-first-name"
-          v-model="firstName"
-          label="Nombre"
-          autocomplete="given-name"
-          placeholder="Tu nombre"
-          maxlength="80"
-          required
-        />
-      </div>
-      <div class="register-field">
-        <Input
-          id="register-last-name"
-          v-model="lastName"
-          label="Apellido 1"
-          autocomplete="family-name"
-          placeholder="Primer apellido"
-          maxlength="80"
-          required
-        />
-      </div>
-      <div class="register-field">
-        <Input
-          id="register-second-last-name"
-          v-model="secondLastName"
-          label="Apellido 2 · opcional"
-          autocomplete="additional-name"
-          placeholder="Segundo apellido"
-          maxlength="80"
-        />
-      </div>
-      <div class="register-field register-field-wide">
-        <Input
-          id="register-email"
-          v-model="email"
-          label="Correo electrónico"
-          type="email"
-          autocomplete="email"
-          placeholder="tu@correo.com"
-          maxlength="320"
-          required
-        />
-        <p class="field-note">El correo se guarda como dato de cuenta. No se verifica ni se usa para recuperar acceso.</p>
-      </div>
-      <div class="register-field">
-        <Input
-          id="register-password"
-          v-model="password"
-          label="Contraseña"
-          type="password"
-          autocomplete="new-password"
-          placeholder="12 caracteres o más"
-          minlength="12"
-          maxlength="128"
-          required
-        />
-      </div>
-      <div class="register-field">
-        <Input
-          id="register-password-confirm"
-          v-model="confirmation"
-          label="Repite la contraseña"
-          type="password"
-          autocomplete="new-password"
-          placeholder="Vuelve a escribirla"
-          maxlength="128"
-          required
-        />
-      </div>
-      <p v-if="message" class="form-message register-field-wide" role="alert">{{ message }}</p>
-      <Button class="form-action register-field-wide" variant="solid" size="lg" type="submit" :loading="loading">
-        <span class="auth-button-copy"><span>{{ loading ? "Creando tu cuenta" : "Crear cuenta" }}</span><ArrowRight class="auth-button-arrow" :size="20" :stroke-width="1.8" aria-hidden="true" /></span>
-      </Button>
-    </div>
-  </form>
+      <Input id="register-username" v-model="username" label="Usuario" hint="De 3 a 32 letras o números. También valen punto, guion y guion bajo." autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="32" pattern="[A-Za-z0-9._\-]+" required />
+      <Input id="register-email" v-model="email" label="Correo electrónico" type="email" autocomplete="email" maxlength="320" required />
+      <PasswordField id="register-password" v-model="password" label="Contraseña" hint="12 caracteres o más. Una frase es fácil de recordar." autocomplete="new-password" :minlength="12" />
+      <p v-if="error" class="notice notice--bad" role="alert">{{ error }}</p>
+      <Button class="wide" type="submit" :loading="busy">Crear cuenta</Button>
+      <div class="auth-row"><span class="muted small">¿Ya tienes cuenta?</span><a href="/login">Iniciar sesión</a></div>
+    </fieldset>
+    </form>
+  </AuthFrame>
 </template>

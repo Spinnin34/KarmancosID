@@ -1,9 +1,26 @@
 {
   "name": "@karmancosid/web",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "OpenID Connect browser SDK for Karmancos ID",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Spinnin34/KarmancosID.git",
+    "directory": "sdk"
+  },
+  "homepage": "https://github.com/Spinnin34/KarmancosID/tree/main/sdk#readme",
+  "bugs": {
+    "url": "https://github.com/Spinnin34/KarmancosID/issues"
+  },
+  "keywords": ["karmancosid", "oauth2", "openid-connect", "browser-sdk"],
   "type": "module",
-  "exports": "./index.js",
-  "files": ["index.js", "README.md"],
+  "types": "./index.d.ts",
+  "exports": {
+    ".": { "types": "./index.d.ts", "default": "./index.js" }
+  },
+  "files": ["index.js", "index.d.ts", "README.md", "LICENSE"],
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": { "node": ">=20" }
 }

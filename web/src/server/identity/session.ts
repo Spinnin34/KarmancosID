@@ -1,6 +1,6 @@
-import type { Filter } from "mongodb";
-import { randomToken, secureEqual } from "./security";
-import { HttpError, type IdentitySession, type IdentityUser } from "./types";
+import { MongoServerError, type Filter } from "mongodb";
+import { randomToken, secureEqual, sha256 } from "./security";
+import { HttpError, type AuthenticationMethod, type IdentitySession, type IdentityUser } from "./types";
 import { getStore } from "./storage";
 import { appendCookie } from "./http";
 import { isAuthorizationRequestCurrent } from "./auth-flow";
@@ -8,13 +8,23 @@ import { isAuthorizationRequestCurrent } from "./auth-flow";
 const PERSISTENT_SESSION_SECONDS = 100 * 365 * 24 * 60 * 60;
 const TEMPORARY_SESSION_SECONDS = 30 * 60;
 const SESSION_TOUCH_INTERVAL_MS = 5 * 60_000;
+const RECENT_AUTHENTICATION_MS = 15 * 60_000;
 const SESSION_COOKIE = process.env.KARMANCOS_SESSION_COOKIE_NAME || "KARMANCOSID";
 const secureCookie = process.env.KARMANCOS_SECURE_COOKIES !== "false";
 
 export interface SessionContext {
+  /** Cookie value. Only its hash is stored. */
+  sid: string;
   session: IdentitySession;
   user: IdentityUser | null;
   isNew: boolean;
+}
+
+export const sessionKey = (sid: string) => sha256(`karmancos-session\0${sid}`);
+
+/** Administrators always need a second factor; everyone else once they turn it on. */
+export function needsSecondFactor(user: IdentityUser): boolean {
+  return user.role === "ADMIN" || Boolean(user.mfaEnabledAt);
 }
 
 const requestSessions = new WeakMap<Request, SessionContext | null>();
@@ -49,7 +59,7 @@ function cookie(name: string, value: string, options: { httpOnly?: boolean; maxA
 }
 
 function sessionExpirySeconds(user: IdentityUser | null, mfaVerifiedAt?: Date): number | null {
-  if (!user || (user.role === "ADMIN" && !mfaVerifiedAt)) return TEMPORARY_SESSION_SECONDS;
+  if (!user || (needsSecondFactor(user) && !mfaVerifiedAt)) return TEMPORARY_SESSION_SECONDS;
   return null;
 }
 
@@ -82,33 +92,33 @@ export function clearAuthCookies(headers: Headers) {
 export async function loadSession(request: Request, create = false): Promise<SessionContext | null> {
   const sid = cookies(request).get(SESSION_COOKIE);
   const { collections } = await getStore();
-  let session = sid
-    ? await collections.sessions.findOne({ _id: sid, ...activeSessionFilter() })
-    : null;
+  let session = sid ? await findSession(sid) : null;
   let isNew = false;
 
   if (session && session.userId) {
     const now = new Date();
-    const user = await collections.users.findOne({ _id: session.userId, active: true });
+    const user = await collections.users.findOne({ _id: session.userId, active: true }, { projection: { profilePicture: 0 } });
     if (!user) {
       await collections.sessions.deleteOne({ _id: session._id });
       session = null;
     } else {
       await touchSession(session, now, sessionExpirySeconds(user, session.mfaVerifiedAt), collections.sessions);
-      return rememberSession(request, { session, user, isNew });
+      return rememberSession(request, { sid: sid!, session, user, isNew });
     }
   }
 
   if (session) {
     const now = new Date();
     await touchSession(session, now, TEMPORARY_SESSION_SECONDS, collections.sessions);
-    return rememberSession(request, { session, user: null, isNew });
+    return rememberSession(request, { sid: sid!, session, user: null, isNew });
   }
 
   if (!create) return rememberSession(request, null);
   const now = new Date();
+  const newSid = randomToken(32);
   const created: IdentitySession = {
-    _id: randomToken(32),
+    _id: sessionKey(newSid),
+    version: 2,
     userId: null,
     email: null,
     csrfToken: randomToken(32),
@@ -118,7 +128,26 @@ export async function loadSession(request: Request, create = false): Promise<Ses
   };
   await collections.sessions.insertOne(created);
   isNew = true;
-  return rememberSession(request, { session: created, user: null, isNew });
+  return rememberSession(request, { sid: newSid, session: created, user: null, isNew });
+}
+
+async function findSession(sid: string): Promise<IdentitySession | null> {
+  const { collections } = await getStore();
+  const _id = sessionKey(sid);
+  const current = await collections.sessions.findOne({ _id, ...activeSessionFilter() });
+  if (current) return current;
+
+  // Sessions created before identifiers were hashed. The version check stops a leaked hash from working as a cookie.
+  const legacy = await collections.sessions.findOne({ _id: sid, version: { $exists: false }, ...activeSessionFilter() });
+  if (!legacy) return null;
+  const upgraded: IdentitySession = { ...legacy, _id, version: 2 };
+  try {
+    await collections.sessions.insertOne(upgraded);
+  } catch (error) {
+    if (!(error instanceof MongoServerError && error.code === 11000)) throw error;
+  }
+  await collections.sessions.deleteOne({ _id: sid, version: { $exists: false } });
+  return upgraded;
 }
 
 async function touchSession(
@@ -147,14 +176,27 @@ async function touchSession(
 
 export function addSessionCookies(headers: Headers, context: SessionContext) {
   const maxAge = sessionCookieLifetimeSeconds(context.user, context.session.mfaVerifiedAt);
-  setSessionCookie(headers, context.session._id, maxAge);
+  setSessionCookie(headers, context.sid, maxAge);
   setCsrfCookie(headers, context.session.csrfToken, maxAge);
 }
 
 export function requireAuthenticated(context: SessionContext | null): asserts context is SessionContext & { user: IdentityUser } {
   requirePasswordAuthenticated(context);
-  if (context.user.role === "ADMIN" && !context.session.mfaVerifiedAt) {
-    throw new HttpError(403, "Completa la verificación en dos pasos para continuar.");
+  if (needsSecondFactor(context.user) && !context.session.mfaVerifiedAt) {
+    throw new HttpError(403, "Completa la verificación en dos pasos para continuar.", "mfa_required");
+  }
+}
+
+export function lastAuthentication(session: IdentitySession): Date {
+  return session.authenticatedAt ?? session.createdAt;
+}
+
+/** Sensitive changes ask the person to confirm it is them, even inside an open session. */
+export function requireRecentAuthentication(context: SessionContext | null, now = Date.now()): asserts context is SessionContext & { user: IdentityUser } {
+  requireAuthenticated(context);
+  const authenticatedAt = context.session.authenticatedAt?.getTime() ?? 0;
+  if (now - authenticatedAt > RECENT_AUTHENTICATION_MS) {
+    throw new HttpError(403, "Confirma que eres tú para continuar.", "reauthentication_required");
   }
 }
 
@@ -167,13 +209,15 @@ export function requireAdmin(context: SessionContext | null): asserts context is
   if (context.user.role !== "ADMIN") throw new HttpError(403, "No tienes permiso para realizar esta acción.");
 }
 
-export function requireCsrf(request: Request, context: SessionContext | null, submittedToken = "") {
+export function requireCsrf(request: Request, context: SessionContext | null, submittedToken = ""): asserts context is SessionContext {
   if (!context) throw new HttpError(403, "La solicitud de seguridad ha caducado. Recarga la página.");
   const header = request.headers.get("x-xsrf-token") ?? submittedToken;
   const cookieToken = cookies(request).get("XSRF-TOKEN") ?? "";
   if (!header || !cookieToken || !secureEqual(header, cookieToken) || !secureEqual(header, context.session.csrfToken)) {
     throw new HttpError(403, "La solicitud de seguridad ha caducado. Recarga la página.");
   }
+  const fetchSite = request.headers.get("sec-fetch-site");
+  if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") throw new HttpError(403, "Origen no permitido.");
   const origin = request.headers.get("origin");
   if (origin) {
     try {
@@ -185,25 +229,29 @@ export function requireCsrf(request: Request, context: SessionContext | null, su
   }
 }
 
-export async function rotateSession(request: Request, context: SessionContext, user: IdentityUser, options: { mfaVerifiedAt?: Date } = {}) {
+export async function rotateSession(request: Request, context: SessionContext, user: IdentityUser, options: { mfaVerifiedAt?: Date; methods?: AuthenticationMethod[] } = {}) {
   const { collections } = await getStore();
   const prior = context.session;
   const now = new Date();
   const expirySeconds = sessionExpirySeconds(user, options.mfaVerifiedAt);
+  const sid = randomToken(32);
   const next: IdentitySession = {
-    _id: randomToken(32),
+    _id: sessionKey(sid),
+    version: 2,
     userId: user._id,
     email: user.email,
     csrfToken: randomToken(32),
     createdAt: now,
     lastAccessedAt: now,
+    authenticatedAt: now,
+    authenticationMethods: options.methods ?? ["pwd"],
     ...(expirySeconds === null ? {} : { expiresAt: new Date(now.getTime() + expirySeconds * 1000) }),
     userAgent: request.headers.get("user-agent")?.slice(0, 512),
     ...(isAuthorizationRequestCurrent(prior.requestedAuthorization) ? { requestedAuthorization: prior.requestedAuthorization } : {}),
     ...(options.mfaVerifiedAt ? { mfaVerifiedAt: options.mfaVerifiedAt } : {}),
   };
   await collections.sessions.insertOne(next);
-  const nextContext = { session: next, user, isNew: true } satisfies SessionContext;
+  const nextContext = { sid, session: next, user, isNew: true } satisfies SessionContext;
   rememberSession(request, nextContext);
   await collections.sessions.deleteOne({ _id: prior._id });
   return nextContext;
@@ -212,7 +260,8 @@ export async function rotateSession(request: Request, context: SessionContext, u
 export async function saveSession(context: SessionContext) {
   const { collections } = await getStore();
   const { _id, ...values } = context.session;
-  await collections.sessions.updateOne({ _id }, { $set: values });
+  // Replace instead of $set: keys removed in memory must also disappear from the stored session.
+  await collections.sessions.replaceOne({ _id }, values);
 }
 
 export async function revokeUserSessions(email: string) {

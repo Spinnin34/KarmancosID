@@ -41,3 +41,11 @@ test("popup callback does nothing outside a popup window", () => {
   globalThis.window = { location: { href: "https://app.example.test/callback?code=x&state=y" }, opener: null };
   assert.equal(completePopup(), false);
 });
+
+test("the copy served by Karmancos ID matches the package", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const [source, served] = await Promise.all([
+    readFile(new URL("../index.js", import.meta.url), "utf8"), readFile(new URL("../../web/public/sdk/v1.js", import.meta.url), "utf8"),
+  ]);
+  assert.equal(served.replaceAll("\r\n", "\n"), source.replaceAll("\r\n", "\n"));
+});

@@ -14,7 +14,7 @@ function context(role: "USER" | "ADMIN" = "USER") {
     _id: "session-1", userId: user._id, email: user.email, csrfToken: "csrf-secret",
     createdAt: now, lastAccessedAt: now, expiresAt: new Date(now.getTime() + 60_000),
   };
-  return { user, session, isNew: false };
+  return { sid: "session-1", user, session, isNew: false };
 }
 
 test("administrator requests require an MFA-authenticated session", () => {

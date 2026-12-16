@@ -93,7 +93,7 @@ export function requireString(value: unknown, _field: string, max = 4096): strin
 }
 
 export function safeJsonError(error: unknown) {
-  if (error instanceof HttpError) return json({ message: error.message }, error.status);
+  if (error instanceof HttpError) return json({ message: error.message, ...(error.code ? { code: error.code } : {}) }, error.status);
   if (error instanceof SyntaxError) return json({ message: "Revisa los datos enviados." }, 400);
   // Error messages from drivers can contain database details or request data, so log only the error class.
   console.error("Identity API invocation failed", error instanceof Error ? error.name : "Unknown error");

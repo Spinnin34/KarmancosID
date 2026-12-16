@@ -8,10 +8,12 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
+    "dev:local": "tsx scripts/dev-local.ts",
+    "sdk:sync": "node scripts/sync-sdk.mjs",
     "preview": "astro preview",
     "astro": "astro",
     "check": "astro check && tsc --noEmit",
-    "lint": "eslint \"src/**/*.{ts,vue}\" \"scripts/**/*.mjs\" \"tests/**/*.ts\" --max-warnings 0",
+    "lint": "eslint \"src/**/*.{ts,vue}\" \"scripts/**/*.{mjs,ts}\" \"tests/**/*.ts\" --max-warnings 0",
     "test": "tsx --test tests/totp.test.ts tests/session.test.ts tests/identity.integration.test.ts ../sdk/test/sdk.test.js",
     "test:e2e": "playwright test",
     "db:indexes": "node scripts/create-indexes.mjs"
@@ -19,7 +21,10 @@
   "dependencies": {
     "@astrojs/vercel": "^11.0.17",
     "@astrojs/vue": "^7.0.3",
+    "@fontsource-variable/onest": "^5.3.2",
     "@lucide/vue": "^1.53.0",
+    "@simplewebauthn/browser": "^14.2.0",
+    "@simplewebauthn/server": "^14.2.1",
     "@tailwindcss/vite": "^4.3.3",
     "astro": "^7.3.7",
     "bcryptjs": "^3.0.3",

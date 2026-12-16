@@ -1,8 +1,8 @@
 import { getStore } from "./storage";
 import { consumeRateLimit, logAudit } from "./operations";
-import { authorizationPath, isAuthorizationRequestCurrent } from "./auth-flow";
-import { addSessionCookies, loadSession, requireCsrf, requirePasswordAuthenticated, rotateSession, saveSession } from "./session";
-import { json, readJson, requireString } from "./http";
+import { addSessionCookies, loadSession, requireCsrf, requirePasswordAuthenticated, requireRecentAuthentication, rotateSession, saveSession } from "./session";
+import { completeSignIn, destinationFor } from "./sign-in";
+import { empty, json, readJson, requireString } from "./http";
 import { createRecoveryCodes, decryptTotpSecret, encryptTotpSecret, normalizeRecoveryCode, createTotpSecret, totpStepForCode, totpUri } from "./totp";
 import { HttpError } from "./types";
 import { sha256 } from "./security";
@@ -13,16 +13,19 @@ export async function mfaEndpoint(request: Request, path: string): Promise<Respo
   if (path === "/api/auth/mfa/setup" && request.method === "GET") return beginSetup(request);
   if (path === "/api/auth/mfa/setup/verify" && request.method === "POST") return verifySetup(request);
   if (path === "/api/auth/mfa/verify" && request.method === "POST") return verifyLogin(request);
+  if (path === "/api/auth/mfa/recovery-codes" && request.method === "POST") return renewRecoveryCodes(request);
+  if (path === "/api/auth/mfa/disable" && request.method === "POST") return disable(request);
   return null;
 }
 
 async function beginSetup(request: Request): Promise<Response> {
   const context = await loadSession(request);
   requirePasswordAuthenticated(context);
-  requireAdminRole(context.user.role);
   if (context.user.mfaEnabledAt && context.user.mfaTotpSecretEncrypted) {
     throw new HttpError(409, "La verificación en dos pasos ya está activa.");
   }
+  // Administrators arrive here straight from their password; anyone else is changing an open account.
+  if (context.user.role !== "ADMIN") requireRecentAuthentication(context);
 
   const now = new Date();
   let secret: string;
@@ -46,7 +49,6 @@ async function verifySetup(request: Request): Promise<Response> {
   const context = await loadSession(request);
   requireCsrf(request, context);
   requirePasswordAuthenticated(context);
-  requireAdminRole(context.user.role);
   const rate = await consumeRateLimit(request, "admin-mfa-setup", context.user._id, 8, 15 * 60_000);
   if (!rate.allowed) throw new HttpError(429, "Demasiados intentos. Espera antes de volver a probar.");
   const now = new Date();
@@ -64,7 +66,7 @@ async function verifySetup(request: Request): Promise<Response> {
   const recoveryCodes = createRecoveryCodes();
   const { collections } = await getStore();
   const result = await collections.users.updateOne(
-    { _id: context.user._id, role: "ADMIN", mfaEnabledAt: { $exists: false } },
+    { _id: context.user._id, mfaEnabledAt: { $exists: false } },
     { $set: {
       mfaTotpSecretEncrypted: encrypted,
       mfaEnabledAt: now,
@@ -76,19 +78,18 @@ async function verifySetup(request: Request): Promise<Response> {
 
   delete context.session.pendingMfaSecretEncrypted;
   delete context.session.pendingMfaSecretExpiresAt;
-  const authenticated = await rotateSession(request, context, context.user, { mfaVerifiedAt: now });
+  const authenticated = await rotateSession(request, context, context.user, { mfaVerifiedAt: now, methods: ["pwd", "otp", "mfa"] });
   const headers = new Headers();
   addSessionCookies(headers, authenticated);
-  await logAudit(context.user.email, "account.mfa_enabled", context.user._id);
+  await logAudit(context.user.email, "account.mfa_enabled", context.user._id, request);
   headers.set("Cache-Control", "no-store");
-  return json({ recoveryCodes, next: nextPath(authenticated) }, 200, headers);
+  return json({ recoveryCodes, next: destinationFor(authenticated, context.user) }, 200, headers);
 }
 
 async function verifyLogin(request: Request): Promise<Response> {
   const context = await loadSession(request);
   requireCsrf(request, context);
   requirePasswordAuthenticated(context);
-  requireAdminRole(context.user.role);
   if (!context.user.mfaEnabledAt || !context.user.mfaTotpSecretEncrypted) {
     throw new HttpError(409, "Primero tienes que configurar la verificación en dos pasos.");
   }
@@ -129,20 +130,35 @@ async function verifyLogin(request: Request): Promise<Response> {
     usedRecoveryCode = true;
   }
 
-  const now = new Date();
-  const authenticated = await rotateSession(request, context, context.user, { mfaVerifiedAt: now });
-  const headers = new Headers();
-  addSessionCookies(headers, authenticated);
-  await logAudit(context.user.email, usedRecoveryCode ? "account.mfa_recovery_code_used" : "account.mfa_verified", context.user._id);
-  headers.set("Cache-Control", "no-store");
-  return json({ next: nextPath(authenticated) }, 200, headers);
+  return completeSignIn(request, context, context.user, {
+    methods: ["pwd", usedRecoveryCode ? "rcv" : "otp", "mfa"], secondFactorVerified: true,
+    audit: usedRecoveryCode ? "account.mfa_recovery_code_used" : "account.signed_in",
+  });
 }
 
-function nextPath(context: Awaited<ReturnType<typeof rotateSession>>): string {
-  if (isAuthorizationRequestCurrent(context.session.requestedAuthorization)) return authorizationPath(context.session.requestedAuthorization);
-  return "/admin";
+async function renewRecoveryCodes(request: Request): Promise<Response> {
+  const context = await loadSession(request);
+  requireCsrf(request, context);
+  requireRecentAuthentication(context);
+  if (!context.user.mfaEnabledAt) throw new HttpError(409, "Primero activa la verificación en dos pasos.");
+  const recoveryCodes = createRecoveryCodes();
+  const { collections } = await getStore();
+  await collections.users.updateOne({ _id: context.user._id }, {
+    $set: { mfaRecoveryCodeHashes: recoveryCodes.map((value) => sha256(normalizeRecoveryCode(value))) },
+  });
+  await logAudit(context.user.email, "account.mfa_recovery_codes_renewed", context.user._id, request);
+  return json({ recoveryCodes });
 }
 
-function requireAdminRole(role: string): void {
-  if (role !== "ADMIN") throw new HttpError(403, "La verificación en dos pasos solo está disponible para administradores.");
+async function disable(request: Request): Promise<Response> {
+  const context = await loadSession(request);
+  requireCsrf(request, context);
+  requireRecentAuthentication(context);
+  if (context.user.role === "ADMIN") throw new HttpError(409, "Las cuentas administradoras necesitan la verificación en dos pasos.");
+  const { collections } = await getStore();
+  await collections.users.updateOne({ _id: context.user._id }, {
+    $unset: { mfaTotpSecretEncrypted: "", mfaEnabledAt: "", mfaLastUsedStep: "", mfaRecoveryCodeHashes: "" },
+  });
+  await logAudit(context.user.email, "account.mfa_disabled", context.user._id, request);
+  return empty();
 }

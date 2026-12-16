@@ -1,9 +1,12 @@
 import { authEndpoint, bootstrapAdmin } from "./auth";
 import { accountEndpoint } from "./account";
+import { adminEndpoint } from "./admin";
 import { accountRecoveryEndpoint } from "./account-recovery";
 import { mfaEndpoint } from "./mfa";
 import { publicEndpoint } from "./public";
 import { oauthEndpoint } from "./oauth";
+import { passkeyEndpoint } from "./passkeys";
+import { dataEndpoint } from "./data-api";
 import { json, safeJsonError } from "./http";
 import { HttpError } from "./types";
 import { addSessionCookies, sessionForRequest } from "./session";
@@ -22,9 +25,12 @@ export async function handleIdentityRequest(request: Request): Promise<Response>
       () => publicEndpoint(request, path),
       () => authEndpoint(request, path),
       () => mfaEndpoint(request, path),
+      () => passkeyEndpoint(request, path),
+      () => adminEndpoint(request, path),
       () => accountRecoveryEndpoint(request, path),
       () => accountEndpoint(request, path),
       () => oauthEndpoint(request, path),
+      () => dataEndpoint(request, path),
     ];
     for (const endpoint of endpoints) {
       const response = await endpoint();
@@ -45,6 +51,7 @@ export async function handleIdentityRequest(request: Request): Promise<Response>
 
 function refreshSessionCookies(request: Request, response: Response): Response {
   if (response.headers.has("set-cookie")) return response;
+  if (response.headers.get("cache-control")?.startsWith("public")) return response;
   const context = sessionForRequest(request);
   if (!context?.user) return response;
 

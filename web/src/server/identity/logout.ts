@@ -120,7 +120,11 @@ function postLogoutToken(url: URL, body: Buffer, address: ResolvedAddress, timeo
         "Content-Type": "application/x-www-form-urlencoded",
         "Content-Length": String(body.byteLength),
       },
-      lookup: (_hostname, _options, callback) => callback(null, address.address, address.family),
+      // Node asks for every address (`all`) since it races families; answering with one string makes the request fail.
+      lookup: (_hostname, options, callback) => {
+        if (options.all) callback(null, [address]);
+        else callback(null, address.address, address.family);
+      },
     }, (response) => {
       clearTimeout(timeout);
       const status = response.statusCode ?? 0;

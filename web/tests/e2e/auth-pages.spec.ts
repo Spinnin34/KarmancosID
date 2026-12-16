@@ -1,108 +1,160 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-test("login offers account creation and assisted recovery", async ({ page }) => {
-  await page.goto("/login");
-  await expect(page.getByRole("heading", { name: "Vuelve a entrar" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Crear cuenta" })).toHaveAttribute("href", "/registro");
-  await expect(page.getByRole("link", { name: "¿Tienes un código de recuperación?" })).toHaveAttribute("href", "/recuperar-cuenta");
-});
+const DEMO = "http://localhost:4398";
+const PASSWORD = "una frase larga de prueba";
+// Without this API the pages never offer passkeys, so no system dialog can open on the machine running the tests.
+test.beforeEach(({ context }) => context.addInitScript(() => { Reflect.deleteProperty(window, "PublicKeyCredential"); }));
 
-test("registration explains the email is account data and is not verified", async ({ page }) => {
+let sequence = 0;
+const username = () => `persona${Date.now().toString(36)}${sequence++}`;
+
+async function register(page: Page, name = username()) {
+  await page.getByRole("textbox", { name: "Nombre", exact: true }).fill("Alba");
+  await page.getByLabel("Apellido").fill("Serrano");
+  await page.getByLabel("Usuario").fill(name);
+  await page.getByLabel("Correo electrónico").fill(`${name}@example.test`);
+  await page.locator("input[type=password]").fill(PASSWORD);
+  await page.getByRole("button", { name: "Crear cuenta" }).click();
+  return name;
+}
+
+test("a new account opens the personal area, signs out and signs back in", async ({ page }) => {
   await page.goto("/registro");
-  await expect(page.getByRole("heading", { name: "Empieza aquí" })).toBeVisible();
-  await expect(page.getByText("El correo se guarda como dato de cuenta. No se verifica ni se usa para recuperar acceso.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Crear cuenta" })).toBeVisible();
+  const name = await register(page);
+  await expect(page.getByRole("heading", { name: "Alba Serrano" })).toBeVisible();
+  await page.getByRole("button", { name: "Cerrar sesión" }).click();
+  await expect(page.getByRole("heading", { name: "Inicia sesión" })).toBeVisible();
+  await page.getByLabel("Usuario o correo").fill(name);
+  await page.locator("input[type=password]").fill("no es esta");
+  await page.getByRole("button", { name: "Iniciar sesión" }).click();
+  await expect(page.getByRole("alert")).toHaveText("El usuario o la contraseña no son correctos.");
+  await page.locator("input[type=password]").fill(PASSWORD);
+  await page.getByRole("button", { name: "Iniciar sesión" }).click();
+  await expect(page).toHaveURL(/\/cuenta/);
 });
 
-test("assisted recovery requests a temporary administrator code", async ({ page }) => {
-  await page.goto("/recuperar-cuenta");
-  await expect(page.getByRole("heading", { name: "Recupera el acceso" })).toBeVisible();
-  await expect(page.getByLabel("Código de recuperación")).toBeVisible();
-  await expect(page.getByText("El código es temporal, de un solo uso y no se envía por correo.")).toBeVisible();
-});
+for (const route of ["/", "/isolated"]) {
+  test(`an app signs a person in through the popup from ${route}`, async ({ page }) => {
+    await page.goto(DEMO + route);
+    const opened = page.waitForEvent("popup");
+    await page.getByRole("button", { name: /Karmancos/ }).click();
+    const popup = await opened;
+    await expect(popup.getByRole("heading", { name: "Inicia sesión" })).toBeVisible();
+    await expect(popup.getByText("para continuar en Cuaderno")).toBeVisible();
+    await popup.getByRole("link", { name: "Crear cuenta" }).click();
+    await expect(popup.getByText("para continuar en Cuaderno")).toBeVisible();
+    await register(popup);
+    await expect(popup.getByRole("heading", { name: "Cuaderno quiere acceder a tu cuenta" })).toBeVisible();
+    await popup.getByRole("checkbox", { name: /Correo electrónico/ }).uncheck();
+    await popup.getByRole("button", { name: "Permitir" }).click();
+    await expect(page.locator("#result")).toContainText("Hola, Alba Serrano");
+    await expect(page.locator("#result")).not.toContainText("email");
+    expect(popup.isClosed()).toBe(true);
 
-test("administrator MFA setup presents one-time recovery codes after TOTP confirmation", async ({ page }) => {
-  await page.route("**/api/auth/csrf", (route) => route.fulfill({
-    status: 200,
-    contentType: "application/json",
-    headers: { "Set-Cookie": "XSRF-TOKEN=e2e-token; Path=/; SameSite=Lax" },
-    body: JSON.stringify({ token: "e2e-token" }),
-  }));
-  await page.route("**/api/auth/mfa/setup", (route) => route.fulfill({
-    status: 200,
-    contentType: "application/json",
-    body: JSON.stringify({ secret: "JBSWY3DPEHPK3PXP", uri: "otpauth://totp/Karmancos%20ID:admin" }),
-  }));
-  await page.route("**/api/auth/mfa/setup/verify", (route) => route.fulfill({
-    status: 200,
-    contentType: "application/json",
-    body: JSON.stringify({ recoveryCodes: ["A1B2-C3D4-E5F6-7890"], next: "/admin" }),
-  }));
-
-  await page.goto("/configurar-2fa");
-  await expect(page.getByRole("img", { name: "Código QR para añadir Karmancos ID a la aplicación autenticadora" })).toBeVisible();
-  await expect(page.getByText("JBSWY3DPEHPK3PXP")).not.toBeVisible();
-  await page.getByText("Introducir la clave manualmente").first().click();
-  await expect(page.getByText("JBSWY3DPEHPK3PXP")).toBeVisible();
-  const otpInput = page.getByLabel("Código de seis cifras");
-  await otpInput.fill("123456");
-  await page.getByRole("button", { name: "Activar verificación en dos pasos" }).click();
-  await expect(page.getByRole("heading", { name: "Guarda estos códigos" })).toBeVisible();
-  await expect(page.getByText("A1B2-C3D4-E5F6-7890")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Continuar" })).toBeVisible();
-});
-
-test("an expired administrator MFA setup automatically issues a fresh QR", async ({ page }) => {
-  await page.route("**/api/auth/csrf", (route) => route.fulfill({
-    status: 200,
-    contentType: "application/json",
-    headers: { "Set-Cookie": "XSRF-TOKEN=e2e-token; Path=/; SameSite=Lax" },
-    body: JSON.stringify({ token: "e2e-token" }),
-  }));
-
-  let setupRequests = 0;
-  await page.route("**/api/auth/mfa/setup", (route) => {
-    setupRequests += 1;
-    const secret = setupRequests === 1 ? "JBSWY3DPEHPK3PXP" : "KRSXG5DSNFXGOIDB";
-    return route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ secret, uri: `otpauth://totp/Karmancos%20ID:admin?secret=${secret}` }),
-    });
+    // What the app stored is visible and removable from the account.
+    await page.goto("/cuenta#data");
+    await expect(page.getByText("Última visita")).toBeVisible();
+    await page.getByRole("button", { name: "Borrar Última visita" }).click();
+    await page.getByRole("button", { name: "Borrar dato" }).click();
+    await expect(page.getByText("Ninguna aplicación ha guardado datos")).toBeVisible();
   });
-  await page.route("**/api/auth/mfa/setup/verify", (route) => route.fulfill({
-    status: 410,
-    contentType: "application/json",
-    body: JSON.stringify({ message: "La configuración ha caducado. Vuelve a iniciar el proceso." }),
-  }));
+}
 
-  await page.goto("/configurar-2fa");
-  const qr = page.getByRole("img", { name: "Código QR para añadir Karmancos ID a la aplicación autenticadora" });
-  await expect(qr).toBeVisible();
-  const otpInput = page.getByLabel("Código de seis cifras");
-  await otpInput.fill("123456");
-  await page.getByRole("button", { name: "Activar verificación en dos pasos" }).click();
-
-  await expect(page.getByText("La configuración anterior caducó. Escanea el QR nuevo e introduce el código que genere.")).toBeVisible();
-  await expect(otpInput).toHaveValue("");
-  await expect(qr).toBeVisible();
-  await page.getByText("Introducir la clave manualmente").first().click();
-  await expect(page.getByText("KRSXG5DSNFXGOIDB")).toBeVisible();
-  expect(setupRequests).toBe(2);
+test("cancelling the permission returns a refusal to the app", async ({ page }) => {
+  await page.goto("/registro");
+  await register(page);
+  await expect(page).toHaveURL(/\/cuenta/);
+  await page.goto(DEMO);
+  const opened = page.waitForEvent("popup");
+  await page.getByRole("button", { name: /Karmancos/ }).click();
+  await (await opened).getByRole("button", { name: "Cancelar" }).click();
+  await expect(page.locator("#result")).toContainText("access_denied");
 });
 
-test("developer information continues to expose the OAuth/OIDC integration flow", async ({ page }) => {
+test("select_account offers the open session before asking for a password", async ({ page }) => {
+  await page.goto("/registro");
+  await register(page);
+  await expect(page).toHaveURL(/\/cuenta/);
+  await page.goto(`${DEMO}/?prompt=select_account`);
+  const opened = page.waitForEvent("popup");
+  await page.getByRole("button", { name: /Karmancos/ }).click();
+  const popup = await opened;
+  await popup.getByRole("link", { name: /Alba Serrano/ }).click();
+  await popup.getByRole("button", { name: "Permitir" }).click();
+  await expect(page.locator("#result")).toContainText("Hola, Alba Serrano");
+});
+
+test("personal details are saved and the account can be deleted", async ({ page }) => {
+  await page.goto("/registro");
+  const name = await register(page);
+  await page.getByRole("link", { name: "Información personal" }).click();
+  await page.getByLabel("Ciudad").fill("Valencia");
+  await page.getByRole("button", { name: "Guardar información" }).click();
+  await expect(page.getByText("Información guardada")).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Ciudad")).toHaveValue("Valencia");
+  await page.goto("/cuenta#data");
+  await page.getByRole("button", { name: "Eliminar", exact: true }).click();
+  await page.getByLabel(`Escribe ${name} para confirmar`).fill(name);
+  await page.getByRole("button", { name: "Eliminar cuenta para siempre" }).click();
+  await expect(page.getByRole("heading", { name: "Inicia sesión" })).toBeVisible();
+});
+
+test("an administrator must finish two-step verification before the console opens", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("Usuario o correo").fill("admin@example.test");
+  await page.locator("input[type=password]").fill("consola-local-de-pruebas");
+  await page.getByRole("button", { name: "Iniciar sesión" }).click();
+  await expect(page.getByRole("heading", { name: "Protege tu acceso" })).toBeVisible();
+  await expect(page.getByRole("img", { name: /Código QR/ })).toBeVisible();
+  expect((await page.request.get("/api/admin/overview")).status()).toBe(403);
+  await page.getByText("No puedo escanearlo").click();
+  const secret = await page.locator("details code").innerText();
+  await page.getByLabel("Código de seis cifras").fill(await totp(secret));
+  await expect(page.getByRole("heading", { name: "Guarda estos códigos" })).toBeVisible();
+  await page.getByRole("button", { name: "Ya los he guardado" }).click();
+  await expect(page.getByRole("heading", { name: "Resumen" })).toBeVisible();
+
+  await page.getByRole("link", { name: "Aplicaciones" }).click();
+  await page.getByRole("button", { name: "Añadir aplicación" }).click();
+  await page.getByRole("textbox", { name: "Nombre", exact: true }).fill("Tienda");
+  await page.getByLabel("Direcciones de retorno").fill("https://tienda.example.test/callback");
+  await page.getByRole("button", { name: "Crear aplicación" }).click();
+  await expect(page.getByRole("dialog", { name: "Tienda" }).getByText(/^kmc_/)).toBeVisible();
+});
+
+test("the developers page documents the integration and takes requests", async ({ page }) => {
   await page.goto("/desarrolladores");
-  await expect(page.getByRole("heading", { name: "Una identidad segura para tu producto." })).toBeVisible();
-  await expect(page.getByText("Authorization Code con PKCE `S256`")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Solicitar acceso" })).toBeVisible();
+  await page.getByLabel("Nombre de la aplicación").fill("Agenda");
+  await page.getByLabel("Correo de contacto").fill("dev@example.test");
+  await page.getByLabel("Qué hace y para qué necesita la cuenta").fill("Organiza reuniones.");
+  await page.getByLabel("Direcciones de retorno").fill("https://agenda.example.test/callback");
+  await page.getByRole("button", { name: "Enviar solicitud" }).click();
+  await expect(page.getByText("Solicitud de Agenda enviada.")).toBeVisible();
 });
 
-test("OIDC discovery stays available on the app origin and advertises S256", async ({ request }) => {
-  const response = await request.get("/.well-known/openid-configuration");
-  expect(response.ok()).toBeTruthy();
-  const discovery = await response.json();
-  expect(discovery.issuer).toMatch(/^https?:\/\/localhost:\d+$/);
-  expect(discovery.authorization_endpoint).toBe(`${discovery.issuer}/oauth2/authorize`);
-  expect(discovery.code_challenge_methods_supported).toContain("S256");
-});
+for (const width of [320, 460, 900]) {
+  test(`no page scrolls sideways at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 760 });
+    const preview = ["/login?preview=1", "/registro?preview=1", "/consent?preview=1&client_id=demo-client&state=x&scope=profile%20data", "/desarrolladores?preview=1",
+      ...["home", "personal", "security", "devices", "apps", "data", "integrations"].map((id) => `/cuenta?preview=1#${id}`),
+      ...["overview", "applications", "clients", "users", "sessions", "activity"].map((id) => `/admin?preview=1#${id}`)];
+    for (const path of preview) {
+      await page.goto("about:blank");
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), path).toBeLessThanOrEqual(0);
+    }
+  });
+}
+
+/** RFC 6238, so the test plays the part of the authenticator app. */
+async function totp(secret: string) {
+  const bits = [...secret].map((char) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(char).toString(2).padStart(5, "0")).join("");
+  const key = Uint8Array.from(bits.match(/.{8}/g) ?? [], (byte) => parseInt(byte, 2));
+  const counter = new DataView(new ArrayBuffer(8));
+  counter.setBigUint64(0, BigInt(Math.floor(Date.now() / 30_000)));
+  const imported = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+  const digest = new DataView(await crypto.subtle.sign("HMAC", imported, counter.buffer));
+  return String((digest.getUint32(digest.getUint8(19) & 15) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+}

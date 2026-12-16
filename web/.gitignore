@@ -26,3 +26,7 @@ pnpm-debug.log*
 .vercel
 .env*
 !.env.example
+
+# browser tests
+test-results/
+playwright-report/

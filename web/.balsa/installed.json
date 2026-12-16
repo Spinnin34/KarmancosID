@@ -56,8 +56,7 @@
         "src/styles/balsa-theme.css",
         "src/components/ui/theme.ts",
         "src/components/ui/theme-context.ts",
-        "src/components/ui/BalsaThemeProvider.vue",
-        "src/theme/theme-store.ts"
+        "src/components/ui/BalsaThemeProvider.vue"
       ]
     },
     "@balsa/balsa-palette": {
@@ -97,19 +96,6 @@
       "targetPath": "src/styles/balsa-shadcn-bridge.css",
       "files": [
         "src/styles/balsa-shadcn-bridge.css"
-      ]
-    },
-    "@balsa/design-system-my-design-system": {
-      "registry": "@balsa/design-system-my-design-system",
-      "namespace": "@balsa",
-      "installedVersion": "1.0.0",
-      "designSystemVersion": "0.8.1",
-      "originalSourceHash": "sha256-72f5a039c76cdb4c2a519e526c2c2ff61b02791d98d63857f7a3ef06b13bce82",
-      "installedSourceHash": "sha256-72f5a039c76cdb4c2a519e526c2c2ff61b02791d98d63857f7a3ef06b13bce82",
-      "targetPath": "src/themes/my-design-system.ts",
-      "files": [
-        "src/themes/my-design-system.ts",
-        "src/styles/my-design-system-palette.css"
       ]
     },
     "@balsa/icon": {
@@ -292,25 +278,6 @@
         "src/components/ui/classes.ts"
       ]
     },
-    "@balsa/application-card": {
-      "registry": "@balsa/application-card",
-      "namespace": "@balsa",
-      "installedVersion": "0.1.0",
-      "contractVersion": "0.1.0",
-      "designSystemVersion": "0.8.1",
-      "originalSourceHash": "sha256-b3a9f9afe65fd0baf231afee548cd93e2b837ce7b09d7d29e4c8bdbf5ceab997",
-      "installedSourceHash": "sha256-b3a9f9afe65fd0baf231afee548cd93e2b837ce7b09d7d29e4c8bdbf5ceab997",
-      "dependencies": [
-        "vue"
-      ],
-      "registryDependencies": [
-        "@balsa/card"
-      ],
-      "targetPath": "src/components/compositions/ApplicationCard.vue",
-      "files": [
-        "src/components/compositions/ApplicationCard.vue"
-      ]
-    },
     "@balsa/avatar": {
       "registry": "@balsa/avatar",
       "namespace": "@balsa",
@@ -330,29 +297,6 @@
       "files": [
         "src/components/ui/Avatar.vue",
         "src/components/ui/classes.ts"
-      ]
-    },
-    "@balsa/activity-timeline-card": {
-      "registry": "@balsa/activity-timeline-card",
-      "namespace": "@balsa",
-      "installedVersion": "0.1.1",
-      "contractVersion": "0.1.1",
-      "designSystemVersion": "0.8.1",
-      "originalSourceHash": "sha256-e6b7667f9c88004b36fd2d0cab689f8c9dc42581f43ce7b743c740742d0dc100",
-      "installedSourceHash": "sha256-e6b7667f9c88004b36fd2d0cab689f8c9dc42581f43ce7b743c740742d0dc100",
-      "dependencies": [
-        "vue",
-        "@lucide/vue"
-      ],
-      "registryDependencies": [
-        "@balsa/application-card",
-        "@balsa/avatar"
-      ],
-      "targetPath": "src/components/compositions/ActivityTimelineCard.vue",
-      "files": [
-        "src/components/compositions/ActivityTimelineCard.vue",
-        "src/components/compositions/_CompositionRoot.vue",
-        "src/components/compositions/composition.ts"
       ]
     },
     "@balsa/badge": {
@@ -441,31 +385,6 @@
       "files": [
         "src/components/ui/Switch.vue",
         "src/components/ui/form.ts"
-      ]
-    },
-    "@balsa/settings-card": {
-      "registry": "@balsa/settings-card",
-      "namespace": "@balsa",
-      "installedVersion": "0.1.0",
-      "contractVersion": "0.1.0",
-      "designSystemVersion": "0.8.1",
-      "originalSourceHash": "sha256-c81f125e9c37a3e34600e24a64939d0ad960c3763ba101ab3cd2ac2a26266e34",
-      "installedSourceHash": "sha256-c81f125e9c37a3e34600e24a64939d0ad960c3763ba101ab3cd2ac2a26266e34",
-      "dependencies": [
-        "vue",
-        "@lucide/vue"
-      ],
-      "registryDependencies": [
-        "@balsa/application-card",
-        "@balsa/button",
-        "@balsa/select",
-        "@balsa/switch"
-      ],
-      "targetPath": "src/components/compositions/SettingsCard.vue",
-      "files": [
-        "src/components/compositions/SettingsCard.vue",
-        "src/components/compositions/_CompositionRoot.vue",
-        "src/components/compositions/composition.ts"
       ]
     },
     "@balsa/modal": {
@@ -585,6 +504,33 @@
         "src/components/ui/Collapsible.vue",
         "src/components/ui/classes.ts",
         "src/components/ui/form.ts"
+      ]
+    },
+    "@balsa/toast": {
+      "registry": "@balsa/toast",
+      "namespace": "@balsa",
+      "installedVersion": "0.1.0",
+      "contractVersion": "0.1.0",
+      "designSystemVersion": "0.8.1",
+      "originalSourceHash": "sha256-82f54f93d98c784b22031487d2eac38999178ac3fc0754459c7f4b9c4968cbe3",
+      "installedSourceHash": "sha256-82f54f93d98c784b22031487d2eac38999178ac3fc0754459c7f4b9c4968cbe3",
+      "dependencies": [
+        "vue",
+        "@lucide/vue",
+        "tailwind-merge"
+      ],
+      "registryDependencies": [
+        "@balsa/icon",
+        "@balsa/button",
+        "@balsa/balsa-theme"
+      ],
+      "targetPath": "src/components/ui/Toast.vue",
+      "files": [
+        "src/components/ui/Toast.vue",
+        "src/components/ui/ToastViewport.vue",
+        "src/components/ui/classes.ts",
+        "src/components/ui/form.ts",
+        "src/components/ui/types.ts"
       ]
     }
   }

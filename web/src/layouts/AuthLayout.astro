@@ -1,0 +1,15 @@
+---
+import Layout from "./Layout.astro";
+
+interface Props { title: string; description?: string }
+const { title, description } = Astro.props;
+---
+
+<Layout title={`${title} · Karmancos ID`} description={description}>
+  <div class="auth">
+    <main class="auth-stage"><slot /></main>
+    <footer class="auth-foot">
+      <a href="/desarrolladores">Conectar una aplicación</a>
+    </footer>
+  </div>
+</Layout>

@@ -8,9 +8,14 @@ La aplicación y las funciones se ejecutan en Vercel. MongoDB es el único servi
 
 - Registro e inicio de sesión con credenciales locales.
 - OAuth 2.0 / OpenID Connect Authorization Code con PKCE S256.
+- Ventana de inicio de sesión: un botón «Continuar con Karmancos» que abre una página pequeña, con selector de cuenta.
+- Llaves de acceso (huella, cara o PIN del dispositivo) para entrar sin contraseña.
+- Datos en la cuenta: las aplicaciones guardan información que otras pueden consultar si se comparte y la persona lo permite.
+- Verificación en dos pasos opcional para todas las cuentas.
 - MFA TOTP obligatoria para administradores, con códigos de recuperación de un solo uso.
 - Recuperación de cuenta asistida: un administrador con MFA verifica la identidad fuera de la aplicación y entrega un código temporal de un solo uso.
-- Gestión de perfil, sesiones, consentimientos y clientes conectados.
+- Gestión de perfil, dispositivos, permisos, actividad, copia de datos y borrado de la cuenta.
+- Consola para aplicaciones, solicitudes, cuentas, sesiones y registro de actividad.
 - SDK de navegador en [`sdk/`](sdk/README.md).
 
 Sin correo, las cuentas no tienen verificación automática ni recuperación por email. Una persona administradora nunca puede consultar ni establecer la contraseña de otra cuenta.
@@ -32,6 +37,14 @@ npm run dev
 
 Completa `web/.env` con credenciales de una base aislada y claves de desarrollo. No uses secretos ni datos de producción. Consulta [despliegue](docs/DEPLOYMENT.md) para generar claves y preparar índices.
 
+Para probarlo todo sin configurar nada, incluida una aplicación de ejemplo que abre la ventana de inicio de sesión:
+
+```powershell
+bun run dev:local
+```
+
+Arranca Karmancos ID en `http://localhost:4321` y la aplicación de ejemplo en `http://localhost:4399`, con una base en memoria que desaparece al salir. La cuenta administradora de prueba está en `web/scripts/dev-local.ts`.
+
 ## Vista previa de diseño
 
 Con el servidor local en marcha, abre `/preview` para recorrer las pantallas con datos ficticios. El catálogo incluye los flujos de acceso y MFA, la cuenta y todas las secciones de administración.
@@ -47,6 +60,7 @@ npm ci
 npm run check
 npm run lint
 npm test
+npm run test:e2e
 npm run build
 ```
 

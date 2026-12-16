@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
+import { encryptClientSecret } from "./client-secret";
 import { getStore } from "./storage";
-import { normalizeEmail, sha256 } from "./security";
+import { normalizeEmail, randomToken, sectorIdentifier, sha256 } from "./security";
 import type { OAuthClient } from "./types";
 
 export async function removeGrantsForClient(clientId: string) {
@@ -8,6 +10,7 @@ export async function removeGrantsForClient(clientId: string) {
   await Promise.all([
     collections.authorizations.deleteMany({ $or: [{ clientId }, { registeredClientId: clientId }] }),
     collections.consents.deleteMany({ $or: [{ registeredClientId: clientId }, { _id: clientId }] }),
+    collections.accountData.deleteMany({ clientId }),
   ]);
 }
 
@@ -36,12 +39,46 @@ export function consentId(clientId: string, principalName: string) {
 
 export async function getClientByClientId(clientId: string) {
   const { collections } = await getStore();
-  return collections.clients.findOne({ clientId });
+  return collections.clients.findOne({ clientId, disabled: { $ne: true } });
 }
 
-export async function getClientById(id: string) {
+export interface ClientInput {
+  name: string;
+  clientType: "public" | "confidential";
+  redirectUris: string[];
+  allowedOrigins: string[];
+  postLogoutRedirectUris: string[];
+  backchannelLogoutUri?: string;
+  scopes: string[];
+  homepageUrl?: string;
+  privacyPolicyUrl?: string;
+  termsUrl?: string;
+  description?: string;
+  ownerId?: string;
+}
+
+export async function newClientSecret() {
+  const secret = randomToken(32);
+  return { secret, fields: { clientSecret: await bcrypt.hash(secret, 12), clientSecretEncrypted: encryptClientSecret(secret) } };
+}
+
+export async function createClient(input: ClientInput): Promise<{ client: OAuthClient; secret: string | null }> {
+  const credentials = input.clientType === "confidential" ? await newClientSecret() : null;
+  const { name, clientType: _type, ...settings } = input;
+  const client: OAuthClient = {
+    _id: randomUUID(), clientId: `kmc_${randomToken(18)}`, clientName: name,
+    ...credentials?.fields,
+    clientAuthenticationMethods: credentials ? ["client_secret_basic"] : ["none"],
+    authorizationGrantTypes: credentials ? ["authorization_code", "refresh_token"] : ["authorization_code"],
+    ...Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined)) as Omit<ClientInput, "name" | "clientType">,
+    requireProofKey: true, requireAuthorizationConsent: true,
+    accessTokenTimeToLive: "PT5M", refreshTokenTimeToLive: "never", reuseRefreshTokens: false,
+    accessTokenFormat: "self-contained", clientIdIssuedAt: new Date(),
+  };
+  client.sectorIdentifier = sectorIdentifier(client);
   const { collections } = await getStore();
-  return collections.clients.findOne({ _id: id });
+  await collections.clients.insertOne(client);
+  return { client, secret: credentials?.secret ?? null };
 }
 
 export async function compareClientSecret(client: OAuthClient, supplied: string) {

@@ -1,11 +1,17 @@
 import { MongoClient, type Collection, type Db } from "mongodb";
-import type { IdentitySession, IdentityUser, OAuthClient } from "./types";
+import type { AccountDataEntry, IdentityPasskey, IdentitySession, IdentityUser, OAuthClient } from "./types";
 
 type IdentityDocument = {
   _id: string;
   [key: string]: unknown;
   action?: string;
   authorities?: string[];
+  declined?: string[];
+  grantId?: string;
+  consumedAt?: Date;
+  authTime?: Date;
+  amr?: string[];
+  device?: string;
   clientId?: string;
   clientType?: string;
   codeChallenge?: string;
@@ -47,6 +53,8 @@ type Collections = {
   accountRecoveryTokens: Collection<IdentityDocument>;
   audit: Collection<IdentityDocument>;
   applications: Collection<IdentityDocument>;
+  passkeys: Collection<IdentityPasskey>;
+  accountData: Collection<AccountDataEntry>;
 };
 
 type IdentityStore = { client: MongoClient; db: Db; collections: Collections };
@@ -80,7 +88,8 @@ async function connectStore(): Promise<IdentityStore> {
 
   const client = new MongoClient(uri, {
     appName: "karmancos-id-web",
-    maxPoolSize: 5,
+    maxPoolSize: 10,
+    maxIdleTimeMS: 60_000,
     minPoolSize: 0,
     serverSelectionTimeoutMS: 8000,
     connectTimeoutMS: 8000,
@@ -102,6 +111,8 @@ async function connectStore(): Promise<IdentityStore> {
       accountRecoveryTokens: db.collection<IdentityDocument>("account_recovery_tokens"),
       audit: db.collection<IdentityDocument>("audit_events"),
       applications: db.collection<IdentityDocument>("client_application_requests"),
+      passkeys: db.collection<IdentityPasskey>("identity_passkeys"),
+      accountData: db.collection<AccountDataEntry>("account_data"),
     };
 
     return { client, db, collections };

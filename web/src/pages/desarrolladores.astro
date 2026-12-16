@@ -1,25 +1,94 @@
 ---
 import Layout from "../layouts/Layout.astro";
 import ApplicationRequestForm from "../components/developers/ApplicationRequestForm.vue";
+import { scopeInfo } from "../lib/scopes";
+import { getIssuer } from "../server/identity/security";
 
 export const prerender = true;
+
+const issuer = getIssuer();
+const button = `<div id="entrar"></div>
+
+<script type="module">
+  import { createKarmancosID } from "${issuer}/sdk/v1.js";
+
+  const karmancos = createKarmancosID({
+    issuer: "${issuer}",
+    clientId: "kmc_tu_identificador",
+    redirectUri: "https://tu-sitio.com/auth/callback",
+    scopes: ["profile", "email"],
+  });
+
+  karmancos.renderButton(document.getElementById("entrar"), {
+    onSuccess: (session) => console.log("Hola,", session.user.name),
+    onError: (error) => console.error(error.code),
+  });
+<\/script>`;
+const callback = `<!-- https://tu-sitio.com/auth/callback -->
+<script type="module">
+  import { completePopup, createKarmancosID } from "${issuer}/sdk/v1.js";
+
+  if (!completePopup()) {
+    // La ventana estaba bloqueada y se usó la página completa.
+    const session = await createKarmancosID({ /* los mismos datos */ }).completeRedirect();
+  }
+<\/script>`;
+const data = `// Guardar: solo lo lee tu aplicación…
+await karmancos.data.set(session, "preferencias", { tema: "oscuro" },
+  { label: "Preferencias" });
+
+// …salvo que lo compartas.
+await karmancos.data.set(session, "nivel", 12, { label: "Nivel", shared: true });
+
+// Leer lo tuyo y lo que otras aplicaciones comparten.
+const preferencias = await karmancos.data.get(session, "preferencias");
+const compartidos = await karmancos.data.shared(session, { key: "nivel" });`;
+const endpoints = [
+  ["Descubrimiento", "/.well-known/openid-configuration"], ["Autorización", "/oauth2/authorize"], ["Token", "/oauth2/token"],
+  ["Perfil", "/userinfo"], ["Claves públicas", "/oauth2/jwks"], ["Revocar un token", "/oauth2/revoke"], ["Cerrar sesión", "/connect/logout"], ["Datos", "/api/v1/data"],
+];
 ---
 
-<Layout title="Karmancos ID · Desarrolladores" description="Conecta una aplicación web mediante OpenID Connect.">
-  <main class="developer-page">
-    <header class="developer-header">
-      <a class="brand-lockup" href="/" aria-label="Karmancos ID, inicio"><span class="brand-mark" aria-hidden="true"><img src="/images/karmancos-id-mark.png" alt="" /></span><span class="brand-name">KARMANCOS<span>ID</span></span></a>
-      <nav aria-label="Navegación"><a href="/login">Iniciar sesión</a><a href="/registro">Crear cuenta</a></nav>
+<Layout title="Desarrolladores · Karmancos ID" description="Añade «Continuar con Karmancos» a tu web o aplicación.">
+  <div class="docs">
+    <header class="docs-top">
+      <a class="brand" href="/"><img src="/images/karmancos-id-mark.png" alt="" width="28" height="25" />Karmancos <span>ID</span></a>
+      <nav aria-label="Principal"><a href="#solicitar">Solicitar acceso</a><a href="/">Iniciar sesión</a></nav>
     </header>
-    <section class="developer-intro">
-      <p class="story-kicker">INTEGRACIÓN DE APLICACIONES</p>
-      <h1>Una identidad segura para tu producto.</h1>
-      <p>Conecta tu aplicación con OpenID Connect. Revisamos cada integración, sus dominios y permisos antes de activar el cliente.</p>
-      <ul><li>Authorization Code con PKCE <code>S256</code></li><li>URI de retorno exacta y HTTPS</li><li>Ventana emergente con SDK web y alternativa de redirección</li><li>Consentimiento visible y permisos revocables por la persona usuaria</li></ul>
-    </section>
-    <section class="developer-request" aria-labelledby="request-heading">
-      <ApplicationRequestForm client:load />
-    </section>
-    <footer class="developer-footer"><a href="/.well-known/openid-configuration">Descubrimiento OIDC</a><a href="https://openid.net/specs/openid-connect-discovery-1_0.html">Especificación OpenID Connect</a></footer>
-  </main>
+    <main>
+      <section class="docs-hero">
+        <h1>Inicio de sesión para tu aplicación, en una ventana</h1>
+        <p>Pon un botón, recibe quién es la persona y guarda sus datos en su cuenta. Funciona con cualquier librería de OpenID Connect.</p>
+      </section>
+
+      <section class="docs-section" aria-labelledby="boton">
+        <div><h2 id="boton">El botón</h2><p>Abre una ventana pequeña. Si ya hay sesión, basta con un clic. Si el navegador la bloquea, continúa en la página completa.</p><p>La dirección de retorno recibe la respuesta y cierra la ventana. Si tu web envía <code>Cross-Origin-Opener-Policy</code>, usa <code>same-origin-allow-popups</code>.</p></div>
+        <div class="stack"><pre tabindex="0"><code>{button}</code></pre><pre tabindex="0"><code>{callback}</code></pre></div>
+      </section>
+
+      <section class="docs-section" aria-labelledby="datos">
+        <div><h2 id="datos">Datos en la cuenta</h2><p>Hasta 200 datos por aplicación y persona, cifrados. Cada persona los ve, deja de compartirlos o los borra cuando quiera.</p></div>
+        <pre tabindex="0"><code>{data}</code></pre>
+      </section>
+
+      <section class="docs-section" aria-labelledby="permisos">
+        <div><h2 id="permisos">Permisos</h2><p>Pide solo lo que uses. La persona puede aceptar unos y rechazar otros, así que comprueba <code>session.scopes</code>.</p></div>
+        <table class="docs-table"><tbody>
+          {Object.entries(scopeInfo).map(([scope, info]) => <tr><th scope="row"><code>{scope}</code></th><td>{info.title}. {info.description}</td></tr>)}
+        </tbody></table>
+      </section>
+
+      <section class="docs-section" aria-labelledby="servidor">
+        <div><h2 id="servidor">Desde tu servidor</h2><p>Código de autorización con PKCE <code>S256</code> y cliente confidencial. Tu librería encuentra todo con la dirección de descubrimiento.</p></div>
+        <table class="docs-table"><tbody>
+          {endpoints.map(([name, path]) => <tr><th scope="row">{name}</th><td><code>{issuer}{path}</code></td></tr>)}
+        </tbody></table>
+      </section>
+
+      <section class="docs-section" id="solicitar" aria-labelledby="solicitar-title">
+        <div><h2 id="solicitar-title">Solicitar acceso</h2><p>Revisamos el dominio y las direcciones de retorno de cada aplicación antes de activarla.</p></div>
+        <ApplicationRequestForm client:load />
+      </section>
+    </main>
+  </div>
 </Layout>

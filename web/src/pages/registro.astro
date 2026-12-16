@@ -1,11 +1,10 @@
 ---
-import AuthSurface from "../components/auth/AuthSurface.astro";
+import AuthLayout from "../layouts/AuthLayout.astro";
 import RegisterForm from "../components/auth/RegisterForm.vue";
 
 export const prerender = true;
 ---
 
-<AuthSurface title="Karmancos ID · Crear cuenta">
+<AuthLayout title="Crear cuenta">
   <RegisterForm client:load />
-  <p class="auth-switch">¿Ya tienes cuenta? <a href="/login">Iniciar sesión</a></p>
-</AuthSurface>
+</AuthLayout>

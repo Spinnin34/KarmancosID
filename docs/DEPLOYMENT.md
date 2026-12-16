@@ -31,6 +31,7 @@ La guía de [regiones de funciones de Vercel](https://vercel.com/docs/functions/
 | --- | --- |
 | `KARMANCOS_ISSUER` | Emisor OIDC de ejecución; usa el mismo origen que `PUBLIC_IDENTITY_ISSUER`. |
 | `KARMANCOS_CLIENT_SECRET_ENCRYPTION_KEY_B64` | Clave dedicada opcional de 32 bytes en Base64 para cifrar secretos de clientes. Si falta, se deriva mediante HKDF del HMAC estable. Mantén estable la clave configurada; perderla obliga a rotar los secretos afectados. |
+| `KARMANCOS_DATA_ENCRYPTION_KEY_B64` | Clave dedicada opcional de 32 bytes en Base64 para cifrar los datos que las aplicaciones guardan en las cuentas. Si falta, se deriva del HMAC estable. No la cambies con datos guardados: dejarían de poder leerse. |
 | `MONGODB_DATABASE` | Nombre de base. Si falta, se obtiene de la URI o se usa `karmancosid`. |
 | `KARMANCOS_SECURE_COOKIES` | Mantén `true` en Vercel. Solo se desactiva para desarrollo local HTTP. |
 | `KARMANCOS_SESSION_COOKIE_NAME` | Nombre de cookie de sesión; por defecto `KARMANCOSID`. |
@@ -68,7 +69,7 @@ $env:MONGODB_DATABASE = "<base de destino>"
 npm run db:indexes
 ```
 
-Ejecuta el comando con un usuario de base que pueda gestionar índices y asegúrate de que la base corresponde al entorno correcto. El script es idempotente; además migra los refresh tokens que sigan vigentes para que no caduquen por inactividad. Antes de aplicarlo a una base existente, revisa que no haya duplicados que impidan los índices únicos.
+Ejecuta el comando con un usuario de base que pueda gestionar índices y asegúrate de que la base corresponde al entorno correcto. Vuelve a ejecutarlo tras cada versión que añada colecciones (las llaves de acceso y los datos de aplicaciones tienen índices propios). El script es idempotente; además migra los refresh tokens que sigan vigentes para que no caduquen por inactividad. Antes de aplicarlo a una base existente, revisa que no haya duplicados que impidan los índices únicos.
 
 ## Datos y transición desde Java
 
@@ -80,6 +81,7 @@ No publiques hasta comprobar en staging que usuarios, clientes, callbacks, conse
 
 - Verifica estado de base, descubrimiento OIDC y JWKS en Preview.
 - Completa registro, inicio/cierre de sesión, administración con TOTP y códigos de recuperación, recuperación asistida, consentimiento y revocación de sesiones.
+- Prueba la ventana de inicio de sesión desde una aplicación de otro dominio y crea una llave de acceso: quedan ligadas al dominio del emisor, así que cambiarlo las invalida.
 - Usa un cliente público de prueba para completar Authorization Code con PKCE S256 y compara callbacks exactamente.
 - Ejecuta las pruebas Basic y Configuration de la [suite de conformidad OpenID](https://openid.net/certification/about-conformance-suite/) y revisa los controles de [RFC 9700](https://www.rfc-editor.org/info/rfc9700/) y [OWASP ASVS 5](https://asvs.owasp.org/).
 - En staging, reproduce la carga estimada de los primeros 90 días con margen 2×; revisa errores, latencia, duración y conexiones MongoDB.
