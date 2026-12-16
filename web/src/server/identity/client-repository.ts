@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
-import { encryptClientSecret } from "./client-secret";
+import { decryptClientSecret, encryptClientSecret } from "./client-secret";
+import { preserved, reference, subjectSector } from "./continuity";
 import { getStore } from "./storage";
-import { normalizeEmail, randomToken, sectorIdentifier, sha256 } from "./security";
+import { normalizeEmail, randomToken, sha256 } from "./security";
 import type { OAuthClient } from "./types";
 
 export async function removeGrantsForClient(clientId: string) {
@@ -57,6 +58,13 @@ export interface ClientInput {
   ownerId?: string;
 }
 
+/** Null when the stored secret predates encryption and only its hash exists. */
+export async function readClientSecret(client: OAuthClient): Promise<string | null> {
+  const encrypted = client.clientSecretEncrypted;
+  if (!encrypted) return null;
+  return await preserved(reference("client", client._id, encrypted)) ?? decryptClientSecret(encrypted);
+}
+
 export async function newClientSecret() {
   const secret = randomToken(32);
   return { secret, fields: { clientSecret: await bcrypt.hash(secret, 12), clientSecretEncrypted: encryptClientSecret(secret) } };
@@ -75,7 +83,7 @@ export async function createClient(input: ClientInput): Promise<{ client: OAuthC
     accessTokenTimeToLive: "PT5M", refreshTokenTimeToLive: "never", reuseRefreshTokens: false,
     accessTokenFormat: "self-contained", clientIdIssuedAt: new Date(),
   };
-  client.sectorIdentifier = sectorIdentifier(client);
+  client.sectorIdentifier = subjectSector(client);
   const { collections } = await getStore();
   await collections.clients.insertOne(client);
   return { client, secret: credentials?.secret ?? null };

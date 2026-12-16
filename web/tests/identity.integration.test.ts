@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync, randomUUID, createHash, createHmac } from "node:crypto";
+import { generateKeyPairSync, randomBytes, randomUUID, createHash, createHmac } from "node:crypto";
 import { after, test } from "node:test";
 import bcrypt from "bcryptjs";
 import { MongoMemoryServer } from "mongodb-memory-server";
@@ -599,5 +599,23 @@ after(async () => {
   } finally {
     await closeStore();
     await memoryMongo?.stop();
+  }
+});
+
+test("a migrated identity keeps its subject after the keys change and the app edits its addresses", async () => {
+  const { reference, records, seal, subjectSector } = await import("../src/server/identity/continuity");
+  const user = { _id: randomUUID() } as Parameters<typeof pairwiseSubject>[0];
+  const client = { _id: randomUUID(), clientId: "kmc_migrated", redirectUris: ["https://app.example.test/callback"], allowedOrigins: ["https://app.example.test"] } as Parameters<typeof pairwiseSubject>[1];
+  process.env.KARMANCOS_MIGRATION_KEY_B64 = randomBytes(32).toString("base64");
+  process.env.KARMANCOS_CONTINUITY = "1";
+  try {
+    const id = reference("subject", user._id, subjectSector(client));
+    await (await records()).insertOne({ _id: id, sealed: seal(id, "original-subject") });
+    assert.equal(await pairwiseSubject(user, client), "original-subject");
+    const edited = { ...client, sectorIdentifier: subjectSector(client), allowedOrigins: ["https://another.example.test"] };
+    assert.equal(await pairwiseSubject(user, edited), "original-subject");
+  } finally {
+    delete process.env.KARMANCOS_CONTINUITY;
+    delete process.env.KARMANCOS_MIGRATION_KEY_B64;
   }
 });

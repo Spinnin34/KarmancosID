@@ -1,12 +1,12 @@
 import { getStore } from "./storage";
 import { adminRecoveryEndpoint } from "./account-recovery";
-import { createClient, invalidateClientAuthorizations, newClientSecret, removeGrantsForClient } from "./client-repository";
-import { decryptClientSecret } from "./client-secret";
+import { createClient, invalidateClientAuthorizations, newClientSecret, readClientSecret, removeGrantsForClient } from "./client-repository";
+import { subjectSector } from "./continuity";
 import { empty, json, readJson, requireString } from "./http";
 import { revokeIdentityAccess } from "./logout";
 import { describeDevice, logAudit } from "./operations";
 import { validateScopes } from "./scopes";
-import { sectorIdentifier, sessionReference, validateBackchannelLogoutUri, validateIdentity, validateOrigins, validatePublicUrl, validateRedirectUris } from "./security";
+import { sessionReference, validateBackchannelLogoutUri, validateIdentity, validateOrigins, validatePublicUrl, validateRedirectUris } from "./security";
 import { activeSessionFilter, loadSession, requireAdmin, requireCsrf } from "./session";
 import { HttpError, type IdentityUser, type OAuthClient } from "./types";
 import { adminUserResponse, updateUserIdentity } from "./user-repository";
@@ -56,9 +56,7 @@ export async function adminEndpoint(request: Request, path: string): Promise<Res
     if (!client) throw new HttpError(404, "No se encontró ese sitio.");
     if (client.clientAuthenticationMethods.includes("none")) throw new HttpError(409, "Los clientes públicos no usan secreto.");
 
-    let secret = typeof client.clientSecretEncrypted === "string" && input.rotate !== true
-      ? decryptClientSecret(client.clientSecretEncrypted)
-      : "";
+    let secret = input.rotate === true ? null : await readClientSecret(client);
     if (!secret) {
       const renewed = await newClientSecret();
       secret = renewed.secret;
@@ -91,7 +89,7 @@ export async function adminEndpoint(request: Request, path: string): Promise<Res
       clientName: name,
       ...addresses,
       scopes,
-      sectorIdentifier: client.sectorIdentifier ?? sectorIdentifier(client),
+      sectorIdentifier: subjectSector(client),
       ...Object.fromEntries(Object.entries(optional).filter(([, value]) => value)),
       ...(clientTypeChanged ? {
         clientAuthenticationMethods: nextClientType === "public" ? ["none"] : ["client_secret_basic"],

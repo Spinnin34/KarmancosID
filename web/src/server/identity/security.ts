@@ -1,3 +1,4 @@
+import { preserved, reference, subjectSector } from "./continuity";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { compactVerify, importPKCS8, importSPKI, SignJWT, jwtVerify, calculateJwkThumbprint } from "jose";
@@ -237,17 +238,8 @@ export function getIssuer(): string {
 export async function pairwiseSubject(user: IdentityUser, client: OAuthClient) {
   const secret = process.env.KARMANCOS_SUBJECT_HMAC_SECRET;
   if (!secret || secret.length < 32) throw new Error("Identity subject signing secret is missing or too short.");
-  const sector = client.sectorIdentifier || sectorIdentifier(client);
+  const sector = subjectSector(client);
+  const original = await preserved(reference("subject", user._id, sector));
+  if (original) return original;
   return createHmac("sha256", secret).update(`${sector}\0${user._id}`).digest("base64url");
-}
-
-/**
- * Groups the `sub` values an app receives. It used to be read from the addresses on every sign-in, so editing an origin
- * silently gave everyone a new `sub`. Clients now store it once; this only fills the gap for older records.
- */
-export function sectorIdentifier(client: Pick<OAuthClient, "allowedOrigins" | "redirectUris" | "clientId">): string {
-  const redirectHosts = client.redirectUris.map((uri) => {
-    try { return new URL(uri).hostname; } catch { return null; }
-  }).filter((host): host is string => Boolean(host)).sort();
-  return client.allowedOrigins?.slice().sort()[0] || redirectHosts[0] || client.clientId;
 }

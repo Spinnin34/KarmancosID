@@ -10,6 +10,7 @@
     "build": "astro build",
     "dev:local": "tsx scripts/dev-local.ts",
     "sdk:sync": "node scripts/sync-sdk.mjs",
+    "start": "bun scripts/serve.mjs",
     "preview": "astro preview",
     "astro": "astro",
     "check": "astro check && tsc --noEmit",
@@ -19,7 +20,7 @@
     "db:indexes": "node scripts/create-indexes.mjs"
   },
   "dependencies": {
-    "@astrojs/vercel": "^11.0.17",
+    "@astrojs/node": "11.1.9",
     "@astrojs/vue": "^7.0.3",
     "@fontsource-variable/onest": "^5.3.2",
     "@lucide/vue": "^1.53.0",

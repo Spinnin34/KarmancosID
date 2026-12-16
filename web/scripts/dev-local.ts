@@ -1,5 +1,6 @@
 /**
  * Runs the real app against a throwaway in-memory database: `bun run dev:local`.
+ * With `--built` it serves the last `bun run build` through the production server instead.
  * Nothing is shared with other environments and everything disappears on exit.
  */
 import { spawn } from "node:child_process";
@@ -74,8 +75,11 @@ const demoServer = createServer(async (request, response) => {
   response.end(demo);
 }).listen(Number(demoPort));
 
+const built = process.argv.includes("--built");
 const astro = join(dirname(createRequire(import.meta.url).resolve("astro/package.json")), "bin/astro.mjs");
-const server = spawn(process.execPath, [astro, "dev", "--ignore-lock", "--port", port], { stdio: "inherit", env: process.env });
+const server = built
+  ? spawn("bun", ["scripts/serve.mjs"], { stdio: "inherit", env: { ...process.env, SERVER_PORT: port, HOST: "127.0.0.1" } })
+  : spawn(process.execPath, [astro, "dev", "--ignore-lock", "--port", port], { stdio: "inherit", env: process.env });
 process.stdout.write(`Karmancos ID ${issuer}\nApp de ejemplo ${demoOrigin}\n`);
 
 async function stop() {

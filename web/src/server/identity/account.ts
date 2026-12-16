@@ -2,8 +2,7 @@ import sharp, { type Metadata, type Sharp } from "sharp";
 import { getStore } from "./storage";
 import { parseAccountDetails } from "./account-details";
 import { activeSessionFilter, addSessionCookies, clearAuthCookies, loadSession, requireAuthenticated, requireCsrf, requireRecentAuthentication } from "./session";
-import { newClientSecret, removeGrantForClientAndPrincipal } from "./client-repository";
-import { decryptClientSecret } from "./client-secret";
+import { newClientSecret, readClientSecret, removeGrantForClientAndPrincipal } from "./client-repository";
 import { entryValue } from "./data-api";
 import { notifyClientOfUserLogout, revokeIdentityAccess } from "./logout";
 import { consumeRateLimit, describeDevice, logAudit } from "./operations";
@@ -263,9 +262,10 @@ async function developerEndpoint(request: Request, path: string, user: IdentityU
     if (!client) throw new HttpError(404, "No se encontró esa integración.");
     if (client.clientAuthenticationMethods.includes("none")) throw new HttpError(409, "Las aplicaciones públicas no usan secreto.");
     const { rotate } = await readJson(request);
-    if (rotate !== true && client.clientSecretEncrypted) {
+    const current = rotate === true ? null : await readClientSecret(client);
+    if (current) {
       await logAudit(user.email, "client.secret_viewed", client.clientName, request);
-      return json({ secret: decryptClientSecret(client.clientSecretEncrypted) });
+      return json({ secret: current });
     }
     const { secret, fields } = await newClientSecret();
     await collections.clients.updateOne({ _id: client._id }, { $set: fields });

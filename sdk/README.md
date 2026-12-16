@@ -8,7 +8,7 @@ SDK browser para clientes OIDC públicos. Requiere HTTPS salvo localhost, regist
 npm install @karmancosid/web
 ```
 
-Sin gestor de paquetes, importa `https://karmancosid.vercel.app/sdk/v1.js`.
+Sin gestor de paquetes, importa `https://id.karmancos.space/sdk/v1.js`.
 
 ## Botón de inicio de sesión
 
@@ -16,7 +16,7 @@ Sin gestor de paquetes, importa `https://karmancosid.vercel.app/sdk/v1.js`.
 import { createKarmancosID } from "@karmancosid/web";
 
 const karmancos = createKarmancosID({
-  issuer: "https://karmancosid.vercel.app",
+  issuer: "https://id.karmancos.space",
   clientId: "kmc_...",
   redirectUri: "https://mi-sitio.com/auth/callback",
   scopes: ["profile", "email"],

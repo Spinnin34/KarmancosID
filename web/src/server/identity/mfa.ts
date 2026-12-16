@@ -1,3 +1,4 @@
+import { preserved, reference } from "./continuity";
 import { getStore } from "./storage";
 import { consumeRateLimit, logAudit } from "./operations";
 import { addSessionCookies, loadSession, requireCsrf, requirePasswordAuthenticated, requireRecentAuthentication, rotateSession, saveSession } from "./session";
@@ -104,7 +105,8 @@ async function verifyLogin(request: Request): Promise<Response> {
   let usedRecoveryCode = false;
 
   if (/^\d{6}$/.test(submitted)) {
-    const secret = decryptTotpSecret(context.user.mfaTotpSecretEncrypted);
+    const encrypted = context.user.mfaTotpSecretEncrypted;
+    const secret = await preserved(reference("totp", context.user._id, encrypted)) ?? decryptTotpSecret(encrypted);
     const step = totpStepForCode(secret, submitted, Date.now());
     if (step === null) throw new HttpError(401, "El código no coincide. Comprueba la hora automática de tu dispositivo y vuelve a intentarlo.");
     if (context.user.mfaLastUsedStep !== undefined && step <= context.user.mfaLastUsedStep) {
