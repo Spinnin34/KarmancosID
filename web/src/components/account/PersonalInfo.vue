@@ -9,6 +9,7 @@ import Textarea from "@/components/ui/Textarea.vue";
 import type { Account, AccountDetails } from "./contracts";
 import { notify, withIdentityCheck } from "@/lib/feedback";
 import { identityApi } from "@/lib/identity-api";
+import { prepareProfilePicture } from "@/lib/profile-picture";
 import { useAction } from "@/lib/resource";
 
 const props = defineProps<{ account: Account }>();
@@ -49,7 +50,7 @@ const changePicture = (event: Event) => run("picture", async () => {
   input.value = "";
   if (!file) return;
   const body = new FormData();
-  body.set("file", file);
+  body.set("file", await prepareProfilePicture(file), "foto");
   const result = await identityApi<{ picture: string | null }>("/api/account/picture", { method: "POST", body });
   emit("changed", { ...props.account, picture: result.picture });
   notify("Foto actualizada");
@@ -72,9 +73,9 @@ const removePicture = () => run("picture", async () => {
         <div class="photo-actions">
           <Button variant="outline" color="secondary" :prefix-icon="Upload" :loading="busy === 'picture'" @click="picker?.click()">Cambiar foto</Button>
           <Button v-if="account.picture" variant="outline" color="secondary" :prefix-icon="Trash2" :disabled="Boolean(busy)" @click="removePicture">Quitar</Button>
-          <input ref="picker" class="sr-only" type="file" accept="image/png,image/jpeg" tabindex="-1" aria-label="Elegir foto" @change="changePicture" />
+          <input ref="picker" class="sr-only" type="file" accept="image/png,image/jpeg,image/webp" tabindex="-1" aria-label="Elegir foto" @change="changePicture" />
         </div>
-        <p class="small muted">JPG o PNG de hasta 2 MB.</p>
+        <p class="small muted">JPG, PNG o WebP.</p>
       </div>
       <form class="sheet-body form-grid" @submit.prevent="saveProfile">
         <Input id="first-name" v-model="profile.firstName" label="Nombre" autocomplete="given-name" maxlength="80" required />

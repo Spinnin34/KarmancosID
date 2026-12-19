@@ -40,7 +40,7 @@ async function submit() {
     <form v-else class="auth-form" @submit.prevent="submit">
       <fieldset class="form-fields" :disabled="!ready">
       <Input id="recovery-code" v-model="code" label="Código de recuperación" hint="Caduca pronto y solo sirve una vez." autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required />
-      <PasswordField id="recovery-password" v-model="password" label="Contraseña nueva" hint="12 caracteres o más." autocomplete="new-password" :minlength="12" />
+      <PasswordField id="recovery-password" v-model="password" label="Contraseña nueva" autocomplete="new-password" />
       <p v-if="error" class="notice notice--bad" role="alert">{{ error }}</p>
       <Button class="wide" type="submit" :loading="busy">Cambiar contraseña</Button>
       <div class="auth-row"><a href="/login">Volver a iniciar sesión</a></div>

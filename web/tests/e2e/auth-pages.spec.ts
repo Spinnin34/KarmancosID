@@ -1,7 +1,9 @@
+import { randomBytes } from "node:crypto";
+import sharp from "sharp";
 import { expect, test, type Page } from "@playwright/test";
 
 const DEMO = "http://localhost:4398";
-const PASSWORD = "una frase larga de prueba";
+const PASSWORD = "Una frase larga de prueba 1";
 // Without this API the pages never offer passkeys, so no system dialog can open on the machine running the tests.
 test.beforeEach(({ context }) => context.addInitScript(() => { Reflect.deleteProperty(window, "PublicKeyCredential"); }));
 
@@ -99,6 +101,28 @@ test("personal details are saved and the account can be deleted", async ({ page 
   await page.getByLabel(`Escribe ${name} para confirmar`).fill(name);
   await page.getByRole("button", { name: "Eliminar cuenta para siempre" }).click();
   await expect(page.getByRole("heading", { name: "Inicia sesión" })).toBeVisible();
+});
+
+test("a full-size phone photo and a WebP can be used as the profile picture", async ({ page }) => {
+  await page.goto("/registro");
+  await register(page);
+  await page.getByRole("link", { name: "Información personal" }).click();
+  const photo = page.locator(".photo");
+  await expect(photo.getByRole("button", { name: "Cambiar foto" })).toBeVisible();
+  const noise = (width: number, height: number) => sharp(randomBytes(width * height * 3), { raw: { width, height, channels: 3 } });
+  const phone = await noise(4200, 3000).jpeg({ quality: 80 }).toBuffer();
+  expect(phone.length).toBeGreaterThan(2 * 1024 * 1024);
+  let previous = "";
+  for (const file of [
+    { name: "movil.jpg", mimeType: "image/jpeg", buffer: phone },
+    { name: "dibujo.webp", mimeType: "image/webp", buffer: await noise(300, 200).webp().toBuffer() },
+  ]) {
+    await photo.getByLabel("Elegir foto").setInputFiles(file);
+    const image = photo.locator("img");
+    await expect(image).not.toHaveAttribute("src", previous);
+    await expect(photo.locator("[data-load-state=loaded]")).toBeVisible();
+    previous = (await image.getAttribute("src"))!;
+  }
 });
 
 test("the search lands on the setting and the theme choice survives a reload", async ({ page }) => {

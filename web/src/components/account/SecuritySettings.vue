@@ -152,7 +152,7 @@ const changePassword = () => run("password", async () => {
   <Modal id="change-password" v-model="changingPassword" title="Cambiar contraseña" size="sm" close-label="Cancelar">
     <form class="auth-form" @submit.prevent="changePassword">
       <PasswordField id="current-password" v-model="passwords.current" label="Contraseña actual" autocomplete="current-password" />
-      <PasswordField id="new-password" v-model="passwords.next" label="Contraseña nueva" hint="12 caracteres o más." autocomplete="new-password" :minlength="12" />
+      <PasswordField id="new-password" v-model="passwords.next" label="Contraseña nueva" autocomplete="new-password" />
       <Button class="wide" type="submit" :loading="busy === 'password'">Cambiar contraseña</Button>
     </form>
   </Modal>

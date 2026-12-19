@@ -54,7 +54,7 @@ async function submit() {
       </div>
       <Input id="register-username" v-model="username" label="Usuario" hint="De 3 a 32 letras o números. También valen punto, guion y guion bajo." autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="32" pattern="[A-Za-z0-9._\-]+" required />
       <Input id="register-email" v-model="email" label="Correo electrónico" type="email" autocomplete="email" maxlength="320" required />
-      <PasswordField id="register-password" v-model="password" label="Contraseña" hint="12 caracteres o más. Una frase es fácil de recordar." autocomplete="new-password" :minlength="12" />
+      <PasswordField id="register-password" v-model="password" label="Contraseña" autocomplete="new-password" />
       <p v-if="error" class="notice notice--bad" role="alert">{{ error }}</p>
       <Button class="wide" type="submit" :loading="busy">Crear cuenta</Button>
       <div class="auth-row"><span class="muted small">¿Ya tienes cuenta?</span><a href="/login">Iniciar sesión</a></div>

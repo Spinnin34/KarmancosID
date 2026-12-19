@@ -30,6 +30,7 @@ if (databaseAvailable) {
 }
 
 const issuerOrigin = "https://id.example.test";
+const { passwordProblem } = await import("../src/server/identity/password-policy");
 const { handleIdentityRequest } = await import("../src/server/identity/handler");
 const { getStore, closeStore } = await import("../src/server/identity/storage");
 const { totpForStep } = await import("../src/server/identity/totp");
@@ -109,7 +110,7 @@ test("registration, CSRF, admin MFA, recovery, OIDC and PKCE work together", { s
   const email = `user-${randomUUID().replaceAll("-", "").slice(0, 12)}@example.test`;
   const registration = await call(userJar, "/api/auth/register", {
     method: "POST",
-    body: { username: email.split("@")[0], firstName: "Test", lastName: "User", email, password: "test-user-password-2026" },
+    body: { username: email.split("@")[0], firstName: "Test", lastName: "User", email, password: "Test-user-password-2026" },
   });
   assert.equal(registration.status, 201, await registration.clone().text());
   const user = await (await getStore()).collections.users.findOne({ email });
@@ -120,7 +121,7 @@ test("registration, CSRF, admin MFA, recovery, OIDC and PKCE work together", { s
   assert.equal((await call(userJar, "/api/auth/password/reset")).status, 404);
 
   const userLogin = await call(userJar, "/api/auth/login", {
-    method: "POST", body: { identifier: email, password: "test-user-password-2026" },
+    method: "POST", body: { identifier: email, password: "Test-user-password-2026" },
   });
   assert.equal(userLogin.status, 200);
   assert.equal((await json(userLogin)).next, "/cuenta");
@@ -268,18 +269,18 @@ test("registration, CSRF, admin MFA, recovery, OIDC and PKCE work together", { s
   const recoveryJar: CookieJar = new Map();
   await initializeCsrf(recoveryJar);
   const completeRecovery = await call(recoveryJar, "/api/auth/recovery/complete", {
-    method: "POST", body: { recoveryCode, newPassword: "new-test-user-password-2026" },
+    method: "POST", body: { recoveryCode, newPassword: "New-test-user-password-2026" },
   });
   assert.equal(completeRecovery.status, 200);
   assert.equal((await call(userJar, "/api/auth/me")).status, 401);
   await initializeCsrf(recoveryJar);
   const reusedAccountRecovery = await call(recoveryJar, "/api/auth/recovery/complete", {
-    method: "POST", body: { recoveryCode, newPassword: "another-test-password-2026" },
+    method: "POST", body: { recoveryCode, newPassword: "Another-test-password-2026" },
   });
   assert.equal(reusedAccountRecovery.status, 400);
   await initializeCsrf(userJar);
   const recoveredLogin = await call(userJar, "/api/auth/login", {
-    method: "POST", body: { identifier: email, password: "new-test-user-password-2026" },
+    method: "POST", body: { identifier: email, password: "New-test-user-password-2026" },
   });
   assert.equal(recoveredLogin.status, 200);
 });
@@ -289,7 +290,7 @@ const clientOrigin = "https://client.example.test";
 const clientCallback = `${clientOrigin}/callback`;
 const codeVerifier = "v".repeat(64);
 
-async function signUp(prefix: string, password = "a-long-sentence-for-tests") {
+async function signUp(prefix: string, password = "A-long-sentence-for-tests-1") {
   const jar: CookieJar = new Map();
   await initializeCsrf(jar);
   const username = `${prefix}-${randomUUID().slice(0, 8)}`;
@@ -382,20 +383,24 @@ test("registration signs the person in and returns them to the app that asked", 
   assert.equal((await json(await call(jar, "/api/auth/continue"))).display, "popup");
   const username = `pop-${randomUUID().slice(0, 8)}`;
   const response = await call(jar, "/api/auth/register", { method: "POST", body: {
-    username, firstName: "Ana", lastName: "Prueba", email: `${username}@example.test`, password: "a-long-sentence-for-tests", continueAuthorization: true,
+    username, firstName: "Ana", lastName: "Prueba", email: `${username}@example.test`, password: "A-long-sentence-for-tests-1", continueAuthorization: true,
   } });
   assert.match(String((await json(response)).next), /^\/oauth2\/authorize\?.*display=popup/);
 });
 
-test("weak but long passwords are rejected", async () => {
+test("passwords need eight characters, mixed case and a number, and cannot be obvious", async () => {
+  const identity = { username: "marianaperez", email: "m@example.test" };
+  for (const password of ["Short1a", "nouppercase47", "NOLOWERCASE47", "NoNumbersHere", "Aaaaaaaa1", "Password123456", "Marianaperez-1"]) {
+    assert.ok(passwordProblem(password, identity), password);
+  }
+  assert.equal(passwordProblem("Girasol7", identity), null);
+
   const jar: CookieJar = new Map();
   await initializeCsrf(jar);
-  for (const password of ["aaaaaaaaaaaaaaaa", "password123456", "marianaperez-marianaperez"]) {
-    const response = await call(jar, "/api/auth/register", { method: "POST", body: {
-      username: "marianaperez", firstName: "M", lastName: "P", email: "m@example.test", password,
-    } });
-    assert.equal(response.status, 400, password);
-  }
+  const response = await call(jar, "/api/auth/register", { method: "POST", body: {
+    username: "marianaperez", firstName: "M", lastName: "P", email: "m@example.test", password: "nouppercase47",
+  } });
+  assert.equal(response.status, 400);
 });
 
 test("turning a permission down is remembered, and cancelling returns access_denied", async () => {
@@ -552,7 +557,7 @@ test("changing only the name keeps the session; deleting the account removes eve
   assert.equal(await collections.accountData.countDocuments({ userId: user._id }), 0);
   assert.equal((await api(token, "/userinfo")).status, 401);
   const again = await call(await (async () => { const fresh: CookieJar = new Map(); await initializeCsrf(fresh); return fresh; })(), "/api/auth/register", {
-    method: "POST", body: { username, firstName: "Otra", lastName: "Vez", email: user.email, password: "a-long-sentence-for-tests" },
+    method: "POST", body: { username, firstName: "Otra", lastName: "Vez", email: user.email, password: "A-long-sentence-for-tests-1" },
   });
   assert.equal(again.status, 201, "the username and email are free again");
 });
