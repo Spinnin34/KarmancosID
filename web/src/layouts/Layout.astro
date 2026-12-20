@@ -8,6 +8,13 @@ interface Props {
 }
 
 const { title, description = "Una cuenta Karmancos para todos tus proyectos." } = Astro.props;
+
+// A link pasted into a chat has to resolve the picture on its own, so these two are absolute.
+const origin = import.meta.env.PUBLIC_IDENTITY_ISSUER || Astro.url.origin;
+// Prerendered pages report their path with a trailing slash; the routes themselves have none.
+const path = Astro.url.pathname.replace(/(.)\/$/, "$1");
+const canonical = new URL(path, origin).href;
+const preview = new URL("/images/og.png", origin).href;
 ---
 
 <!doctype html>
@@ -17,7 +24,23 @@ const { title, description = "Una cuenta Karmancos para todos tus proyectos." } 
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#050506" />
     <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
     <link rel="icon" type="image/png" href="/images/karmancos-id-mark.png" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="apple-mobile-web-app-title" content="Karmancos ID" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Karmancos ID" />
+    <meta property="og:locale" content="es_ES" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={preview} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Karmancos ID" />
+    <meta name="twitter:card" content="summary_large_image" />
     <script is:inline src="/scheme.js"></script>
     <title>{title}</title>
   </head>

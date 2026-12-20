@@ -37,6 +37,8 @@ const checks = computed(() => {
   ].sort((a, b) => Number(a.done) - Number(b.done));
 });
 const done = computed(() => checks.value.filter((check) => check.done).length);
+/** The bars only mean something next to the count, so the count is always written out. */
+const protection = computed(() => `${done.value} de ${checks.value.length} medidas activas`);
 const missing = computed(() => {
   const details = props.account.details;
   return [!props.account.picture && "una foto", !details.phone && "tu teléfono", !details.address && "tu dirección"].filter((item): item is string => Boolean(item));
@@ -78,8 +80,8 @@ async function reject(alert: SecuritySummary["alerts"][number]) {
         <div class="stack">
           <section class="sheet" aria-labelledby="protection-title">
             <div class="sheet-head">
-              <div><h2 id="protection-title">Protección de tu cuenta</h2><p>{{ done === checks.length ? "Tienes activas todas las medidas." : `${done} de ${checks.length} medidas activas.` }}</p></div>
-              <span class="meter" aria-hidden="true"><i v-for="(check, index) in checks" :key="check.title" :class="{ on: index < done }" /></span>
+              <div><h2 id="protection-title">Protección de tu cuenta</h2><p>{{ done === checks.length ? "Está todo en orden." : "Revisa las que te faltan." }}</p></div>
+              <p class="meter"><span>{{ protection }}</span><span class="meter-bars" aria-hidden="true"><i v-for="(check, index) in checks" :key="check.title" :class="{ on: index < done }" /></span></p>
             </div>
             <a v-for="check in checks" :key="check.title" class="row row-link" :href="check.href">
               <span class="status-dot" :class="{ 'status-dot--todo': !check.done }"><Check v-if="check.done" :size="18" aria-label="Activa" /><Plus v-else :size="18" aria-label="Pendiente" /></span>
@@ -92,13 +94,6 @@ async function reject(alert: SecuritySummary["alerts"][number]) {
               <ChevronRight class="row-icon" :size="18" aria-hidden="true" />
             </a>
           </section>
-          <a v-if="missing.length" class="sheet row row-link row--alone" href="#personal">
-            <div class="row-main"><strong>Completa tu perfil</strong><small>Añade {{ missingText }} y no tendrás que repetirlo en cada servicio. Tú decides quién lo ve.</small></div>
-            <ChevronRight class="row-icon" :size="18" aria-hidden="true" />
-          </a>
-        </div>
-
-        <div class="stack">
           <section class="sheet" aria-labelledby="launcher-title">
             <div class="sheet-head"><h2 id="launcher-title">Tus aplicaciones</h2><a v-if="data.apps.length" class="small" href="#apps">Gestionar permisos</a></div>
             <ul v-if="data.apps.length" class="launcher">
@@ -110,16 +105,23 @@ async function reject(alert: SecuritySummary["alerts"][number]) {
             </ul>
             <div v-else class="empty"><p>Cuando entres en un servicio con tu cuenta Karmancos, podrás abrirlo desde aquí.</p></div>
           </section>
+        </div>
 
+        <div class="stack">
           <section class="sheet" aria-labelledby="latest-title">
             <div class="sheet-head"><h2 id="latest-title">Lo último</h2><a v-if="data.activity.length" class="small" href="#activity">Ver todo</a></div>
-            <div v-for="event in data.activity.slice(0, 4)" :key="event.id" class="row row--slim">
+            <div v-for="event in data.activity.slice(0, 5)" :key="event.id" class="row row--slim">
               <div class="row-main"><strong>{{ activityLabel(event.action) }}</strong><small>{{ [event.subject, event.device].filter(Boolean).join(", ") }}</small></div>
               <time class="small muted" :datetime="event.occurredAt">{{ formatRelative(event.occurredAt) }}</time>
             </div>
             <div v-if="!data.activity.length" class="empty"><p>Aquí verás tus entradas y los cambios que hagas.</p></div>
           </section>
         </div>
+
+          <a v-if="missing.length" class="sheet row row-link row--alone home-wide" href="#personal">
+            <div class="row-main"><strong>Completa tu perfil</strong><small>Añade {{ missingText }} y no tendrás que repetirlo en cada servicio. Tú decides quién lo ve.</small></div>
+            <ChevronRight class="row-icon" :size="18" aria-hidden="true" />
+          </a>
       </div>
     </div>
     <p class="page-note">Cuenta creada el {{ formatDate(account.createdAt) }}</p>

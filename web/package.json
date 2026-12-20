@@ -10,6 +10,7 @@
     "build": "astro build",
     "dev:local": "tsx scripts/dev-local.ts",
     "sdk:sync": "node scripts/sync-sdk.mjs",
+    "brand:assets": "bun scripts/brand-assets.mjs",
     "start": "bun scripts/serve.mjs",
     "preview": "astro preview",
     "astro": "astro",
