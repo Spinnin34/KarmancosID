@@ -41,13 +41,15 @@ async function opengraph() {
     .toBuffer();
 }
 
+const logo = await readFile(publicDir + "logo.svg");
 const files = [
-  ["favicon.svg", await readFile(publicDir + "logo.svg")],
+  ["favicon.svg", logo],
   ["images/icon-192.png", await icon(192, 0.56)],
   ["images/icon-512.png", await icon(512, 0.56)],
   // Android crops a maskable icon to its own shape, so the mark stays inside the safe circle.
   ["images/icon-maskable-512.png", await icon(512, 0.42)],
-  ["apple-touch-icon.png", await icon(180, 0.58)],
+  ["apple-touch-icon.png", await sharp(logo, { density: 576 })
+    .resize(180, 180).flatten({ background: "#101013" }).png().toBuffer()],
   ["images/og.png", await opengraph()],
 ];
 
