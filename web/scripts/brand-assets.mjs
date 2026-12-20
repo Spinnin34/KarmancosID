@@ -15,14 +15,13 @@ const GROUND = "#050506";
 const INK = "#f6f6f7";
 const SOFT = "#9b9ba1";
 
-/** The mark on the near-black ground, taking `share` of the canvas so it keeps its air. */
-async function icon(size, share) {
+const logo = await readFile(publicDir + "logo.svg");
+async function icon(size, share = 1) {
   const width = Math.round(size * share);
-  const inner = await sharp(mark).resize({ width, fit: "inside" }).toBuffer();
-  return sharp({ create: { width: size, height: size, channels: 4, background: GROUND } })
+  const inner = await sharp(logo, { density: 576 }).resize(width, width).png().toBuffer();
+  return sharp({ create: { width: size, height: size, channels: 3, background: "#101013" } })
     .composite([{ input: inner, gravity: "centre" }])
-    .png({ compressionLevel: 9 })
-    .toBuffer();
+    .removeAlpha().png({ compressionLevel: 9 }).toBuffer();
 }
 
 /** 1200×630, the size every chat and social preview crops from. */
@@ -41,15 +40,15 @@ async function opengraph() {
     .toBuffer();
 }
 
-const logo = await readFile(publicDir + "logo.svg");
+
 const files = [
   ["favicon.svg", logo],
-  ["images/icon-192.png", await icon(192, 0.56)],
-  ["images/icon-512.png", await icon(512, 0.56)],
+  ["images/icon-192.png", await icon(192)],
+  ["images/icon-512.png", await icon(512)],
   // Android crops a maskable icon to its own shape, so the mark stays inside the safe circle.
-  ["images/icon-maskable-512.png", await icon(512, 0.42)],
-  ["apple-touch-icon.png", await sharp(logo, { density: 576 })
-    .resize(180, 180).flatten({ background: "#101013" }).png().toBuffer()],
+  ["images/icon-maskable-512.png", await icon(512, 0.78)],
+  ["apple-touch-icon.png", await icon(180)],
+  ["images/karmancos-id-180.png", await icon(180)],
   ["images/og.png", await opengraph()],
 ];
 
