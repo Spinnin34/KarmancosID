@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Karmancos ID</title>
+  <rect width="32" height="32" rx="8" fill="#101013"/>
+  <path fill="#FAFAFA" d="M6 14H12V26H6Z M12.6 16L19.6 6H26.6L19.6 16L26.6 26H19.6Z"/>
+  <circle cx="9" cy="8" r="3" fill="#FF364D"/>
+</svg>

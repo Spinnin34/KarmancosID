@@ -4,7 +4,7 @@
  *
  *   bun run brand:assets
  */
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 
@@ -42,6 +42,7 @@ async function opengraph() {
 }
 
 const files = [
+  ["favicon.svg", await readFile(publicDir + "logo.svg")],
   ["images/icon-192.png", await icon(192, 0.56)],
   ["images/icon-512.png", await icon(512, 0.56)],
   // Android crops a maskable icon to its own shape, so the mark stays inside the safe circle.

@@ -38,8 +38,8 @@ async function route(request, server) {
     "Content-Type": asset.type,
     "Cache-Control": path.startsWith("/_astro/") ? "public, max-age=31536000, immutable"
       : path.startsWith("/sdk/") ? "public, max-age=3600, stale-while-revalidate=86400" : "no-cache",
-    // Other sites import the SDK directly.
-    ...(path.startsWith("/sdk/") ? { "Access-Control-Allow-Origin": "*", "Cross-Origin-Resource-Policy": "cross-origin" } : {}),
+    // Other sites can load the SDK and the public logo directly.
+    ...(path.startsWith("/sdk/") || path === "/logo.svg" ? { "Access-Control-Allow-Origin": "*", "Cross-Origin-Resource-Policy": "cross-origin" } : {}),
     // Never on sign-in or consent: it would cut the link with the app that opened the window.
     ...(/^\/(cuenta|admin)\/?$/.test(path) ? { "Cross-Origin-Opener-Policy": "same-origin" } : {}),
   } });
