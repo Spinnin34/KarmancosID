@@ -28,7 +28,8 @@ try {
   const database = client.db(databaseName);
 
   const refreshTokens = await database.collection("oauth_authorizations").updateMany(
-    { kind: "refresh_token", expiresAt: { $gt: new Date() } },
+    // Only tokens from before rotation families: newer ones carry a date on purpose (browser apps, already used tokens).
+    { kind: "refresh_token", grantId: { $exists: false }, consumedAt: { $exists: false }, expiresAt: { $gt: new Date() } },
     { $unset: { expiresAt: "" } },
   );
 

@@ -8,6 +8,8 @@ type IdentityDocument = {
   authorities?: string[];
   declined?: string[];
   grantId?: string;
+  /** `publicId` of the identity session the grant came from. */
+  sessionPublicId?: string;
   consumedAt?: Date;
   authTime?: Date;
   amr?: string[];

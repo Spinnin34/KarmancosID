@@ -22,7 +22,7 @@ export async function dataEndpoint(request: Request, path: string): Promise<Resp
     grant = await authenticateAccessToken(request);
   } catch (error) {
     if (!(error instanceof HttpError)) throw error;
-    return json({ error: "invalid_token", message: error.message }, 401, { "WWW-Authenticate": 'Bearer error="invalid_token"' });
+    return json({ error: "invalid_token", message: error.message }, 401, { "WWW-Authenticate": 'Bearer error="invalid_token"', "Access-Control-Allow-Origin": "*" });
   }
   const headers = corsHeaders(request.headers.get("origin"), grant.client);
   try {

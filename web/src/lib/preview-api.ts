@@ -456,7 +456,7 @@ export async function handlePreviewRequest(path: string, init: PreviewRequestIni
     users = users.map((user) => user.id === id ? { ...user, ...body } : user);
     return users.find((user) => user.id === id);
   }
-  const adminLogoMatch = pathname.match(/^\/api\/admin\/clients\/([^/]+)\/logo$/);
+  const adminLogoMatch = pathname.match(/^\/api\/admin\/clients\/([^/]+)\/logo(?:\/site)?$/);
   if (adminLogoMatch && (method === "POST" || method === "DELETE")) {
     const id = decodeURIComponent(adminLogoMatch[1]);
     const logo = method === "POST" ? demoLogo : null;

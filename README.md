@@ -10,14 +10,16 @@ La aplicación de producción se ejecuta en Pterodactyl con Bun. MongoDB es el �
 - OAuth 2.0 / OpenID Connect Authorization Code con PKCE S256.
 - Ventana de inicio de sesión: un botón «Continuar con Karmancos» que abre una página pequeña, con selector de cuenta.
 - Llaves de acceso (huella, cara o PIN del dispositivo) para entrar sin contraseña.
-- Logotipo propio de cada aplicación en el acceso y en la pantalla de permiso. Se guarda en Karmancos ID, no se pide al sitio de la aplicación.
+- Icono de cada aplicación en el acceso y en la pantalla de permiso: se copia el favicon de su web al conectarla, o se sube otro.
 - Datos en la cuenta: las aplicaciones guardan información que otras pueden consultar si se comparte y la persona lo permite.
 - Verificación en dos pasos opcional para todas las cuentas.
 - MFA TOTP obligatoria para administradores, con códigos de recuperación de un solo uso.
 - Recuperación de cuenta asistida: un administrador con MFA verifica la identidad fuera de la aplicación y entrega un código temporal de un solo uso.
 - Gestión de perfil, dispositivos, permisos, actividad, copia de datos y borrado de la cuenta.
 - Consola para aplicaciones, solicitudes, cuentas, sesiones y registro de actividad.
-- SDK de navegador en [`sdk/`](sdk/README.md).
+- SDK de navegador en [`sdk/`](sdk/README.md), con sesión que se conserva y se renueva sola.
+- Guía para modelos de IA en `/llms.txt` y `/llms-full.txt`; para trabajar en este repositorio, [AGENTS.md](AGENTS.md).
+- Qué hacer si [un antivirus bloquea la página](docs/ANTIVIRUS.md).
 
 Sin correo, las cuentas no tienen verificación automática ni recuperación por email. Una persona administradora puede poner una contraseña nueva a otra cuenta, sin los requisitos del registro, pero nunca consultar la actual. El cambio cierra todas sus sesiones y queda en el registro de actividad.
 

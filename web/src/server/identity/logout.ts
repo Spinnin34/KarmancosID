@@ -1,32 +1,45 @@
-import { lookup } from "node:dns/promises";
-import { request as httpsRequest } from "node:https";
-import { isIP } from "node:net";
 import { getStore } from "./storage";
 import { logAudit } from "./operations";
+import { publicRequest } from "./public-request";
 import { normalizeEmail, signBackchannelLogoutToken } from "./security";
 import type { SessionContext } from "./session";
-import type { IdentityUser, OAuthClient } from "./types";
+import type { IdentitySession, IdentityUser, OAuthClient } from "./types";
 
 const BACKCHANNEL_TIMEOUT_MS = 3_000;
-type ResolvedAddress = { address: string; family: number };
 
 export async function logoutIdentitySession(context: SessionContext | null): Promise<void> {
   if (!context) return;
-
-  const { collections } = await getStore();
-  const user = context.user;
-  const clients = user ? await connectedClients(collections, user) : [];
-  if (user) await collections.authorizations.deleteMany({ $or: [{ userId: user._id }, { principalName: normalizeEmail(user.email) }] });
-  await collections.sessions.deleteOne({ _id: context.session._id });
+  const { user, session } = context;
+  if (user && !session.publicId) {
+    // Nothing links this older session to the apps it opened, so the only safe answer is to close them all.
+    const { collections } = await getStore();
+    const clients = await connectedClients(collections, user);
+    await collections.authorizations.deleteMany({ $or: [{ userId: user._id }, { principalName: normalizeEmail(user.email) }] });
+    await collections.sessions.deleteOne({ _id: session._id });
+    await Promise.all(clients.map((client) => notifyClientOfLogout(user, client)));
+  } else {
+    await endIdentitySession(session);
+  }
   if (!user) return;
-
   try {
     await logAudit(user.email, "account.signed_out", user.email);
   } catch {
     console.error("Could not record identity logout audit event.");
   }
+}
 
-  await Promise.all(clients.map((client) => notifyClientOfLogout(user, client)));
+/** Ends one session and the apps entered from it. Other devices of the same person stay signed in. */
+export async function endIdentitySession(session: IdentitySession): Promise<void> {
+  const { collections } = await getStore();
+  await collections.sessions.deleteOne({ _id: session._id });
+  if (!session.userId || !session.publicId) return;
+  await collections.authorizations.deleteMany({ userId: session.userId, sessionPublicId: session.publicId });
+  if (!session.connectedClients?.length) return;
+  const [user, clients] = await Promise.all([
+    collections.users.findOne({ _id: session.userId }, { projection: { profilePicture: 0 } }),
+    collections.clients.find({ _id: { $in: session.connectedClients }, backchannelLogoutUri: { $type: "string", $ne: "" } }, { projection: { logo: 0 } }).toArray(),
+  ]);
+  if (user) await Promise.all(clients.map((client) => notifyClientOfLogout(user, client, session.publicId)));
 }
 
 export async function revokeIdentityAccess(user: IdentityUser): Promise<void> {
@@ -79,112 +92,18 @@ async function connectedClients(
   }).toArray();
 }
 
-async function notifyClientOfLogout(user: IdentityUser, client: OAuthClient): Promise<void> {
+async function notifyClientOfLogout(user: IdentityUser, client: OAuthClient, sessionPublicId?: string): Promise<void> {
   if (!client.backchannelLogoutUri) return;
   try {
-    const logoutToken = await signBackchannelLogoutToken(user, client);
+    const logoutToken = await signBackchannelLogoutToken(user, client, sessionPublicId);
     const url = new URL(client.backchannelLogoutUri);
-    if (url.protocol !== "https:" || url.username || url.password || url.hash) throw new Error("Invalid back-channel endpoint.");
-    const deadline = Date.now() + BACKCHANNEL_TIMEOUT_MS;
-    const addresses = await lookupWithTimeout(url.hostname, Math.max(1, deadline - Date.now()));
-    const address = addresses.find((candidate) => isPublicAddress(candidate.address));
-    if (!address) throw new Error("Back-channel endpoint did not resolve to a public address.");
-    const body = Buffer.from(new URLSearchParams({ logout_token: logoutToken }).toString());
-    const status = await postLogoutToken(url, body, address, Math.max(1, deadline - Date.now()));
+    if (url.hash) throw new Error("Invalid back-channel endpoint.");
+    const { status } = await publicRequest(url, {
+      method: "POST", timeoutMs: BACKCHANNEL_TIMEOUT_MS, headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: Buffer.from(new URLSearchParams({ logout_token: logoutToken }).toString()),
+    });
     if (status < 200 || status >= 300) console.warn("OIDC back-channel logout was rejected by a client.", client.clientId, status);
   } catch {
     console.warn("OIDC back-channel logout delivery failed.", client.clientId);
   }
-}
-
-function lookupWithTimeout(hostname: string, timeoutMs: number): Promise<ResolvedAddress[]> {
-  return new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error("Back-channel DNS lookup timed out.")), timeoutMs);
-    void lookup(hostname, { all: true, verbatim: true }).then((addresses) => {
-      clearTimeout(timeout);
-      resolve(addresses);
-    }, (error: unknown) => {
-      clearTimeout(timeout);
-      reject(error);
-    });
-  });
-}
-
-function postLogoutToken(url: URL, body: Buffer, address: ResolvedAddress, timeoutMs: number): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const requestRef: { current: ReturnType<typeof httpsRequest> | null } = { current: null };
-    const timeout = setTimeout(() => requestRef.current?.destroy(new Error("Back-channel logout timed out.")), timeoutMs);
-    const request = httpsRequest(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        "Content-Length": String(body.byteLength),
-      },
-      // Node asks for every address (`all`) since it races families; answering with one string makes the request fail.
-      lookup: (_hostname, options, callback) => {
-        if (options.all) callback(null, [address]);
-        else callback(null, address.address, address.family);
-      },
-    }, (response) => {
-      clearTimeout(timeout);
-      const status = response.statusCode ?? 0;
-      response.destroy();
-      resolve(status);
-    });
-    requestRef.current = request;
-    request.setTimeout(timeoutMs, () => request.destroy(new Error("Back-channel logout timed out.")));
-    request.once("error", (error) => {
-      clearTimeout(timeout);
-      reject(error);
-    });
-    request.end(body);
-  });
-}
-
-function isPublicAddress(address: string): boolean {
-  if (isIP(address) === 4) {
-    const [first, second, third] = address.split(".").map(Number);
-    if (first === 0 || first === 10 || first === 127 || first >= 224) return false;
-    if (first === 100 && second >= 64 && second <= 127) return false;
-    if (first === 169 && second === 254) return false;
-    if (first === 172 && second >= 16 && second <= 31) return false;
-    if (first === 192 && (second === 0 || second === 168 || (second === 88 && third === 99))) return false;
-    if (first === 192 && second === 0 && third === 2) return false;
-    if (first === 198 && (second === 18 || second === 19 || (second === 51 && third === 100))) return false;
-    if (first === 203 && second === 0 && third === 113) return false;
-    return true;
-  }
-  if (isIP(address) !== 6) return false;
-
-  const groups = ipv6Groups(address);
-  if (!groups) return false;
-  if (groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff) {
-    const mappedIpv4 = [groups[6] >> 8, groups[6] & 255, groups[7] >> 8, groups[7] & 255].join(".");
-    return isPublicAddress(mappedIpv4);
-  }
-  if ((groups[0] & 0xe000) !== 0x2000) return false;
-  if (groups[0] === 0x2001 && (groups[1] === 0x0db8 || groups[1] === 0 || groups[1] === 0x0020)) return false;
-  if (groups[0] === 0x2002) return false;
-  return true;
-}
-
-function ipv6Groups(address: string): number[] | null {
-  let normalized = address.toLowerCase();
-  if (normalized.includes(".")) {
-    const lastColon = normalized.lastIndexOf(":");
-    const octets = normalized.slice(lastColon + 1).split(".").map(Number);
-    if (octets.length !== 4 || octets.some((value) => !Number.isInteger(value) || value < 0 || value > 255)) return null;
-    const high = ((octets[0] << 8) | octets[1]).toString(16);
-    const low = ((octets[2] << 8) | octets[3]).toString(16);
-    normalized = `${normalized.slice(0, lastColon)}:${high}:${low}`;
-  }
-
-  const parts = normalized.split("::");
-  if (parts.length > 2) return null;
-  const left = parts[0] ? parts[0].split(":") : [];
-  const right = parts.length === 2 && parts[1] ? parts[1].split(":") : [];
-  const zeros = 8 - left.length - right.length;
-  if ((parts.length === 1 && zeros !== 0) || (parts.length === 2 && zeros < 1)) return null;
-  const groups = [...left, ...Array(zeros).fill("0"), ...right].map((group) => Number.parseInt(group, 16));
-  return groups.length === 8 && groups.every((group) => Number.isInteger(group) && group >= 0 && group <= 0xffff) ? groups : null;
 }

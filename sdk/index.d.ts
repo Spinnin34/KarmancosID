@@ -16,6 +16,8 @@ export interface KarmancosUser {
   email_verified?: boolean;
   role?: "ADMIN";
   auth_time: number;
+  /** Session of this device in Karmancos ID. A logout notice with the same `sid` only affects this device. */
+  sid?: string;
   [claim: string]: unknown;
 }
 
@@ -60,6 +62,19 @@ export interface KarmancosIDClient {
   signIn(options?: SignInOptions): Promise<KarmancosSession>;
   completeRedirect(): Promise<KarmancosSession>;
   userInfo(session: KarmancosSession): Promise<KarmancosUser>;
+  /**
+   * The session saved by a previous visit, renewed if needed, or `null` when the person has to sign in.
+   * Needs `storage: "local"` or `"session"`. Call it when the page loads.
+   */
+  restore(): Promise<KarmancosSession | null>;
+  /** Returns a session whose token works now, renewing it when it is about to expire. */
+  refresh(session: KarmancosSession, options?: { force?: boolean }): Promise<KarmancosSession>;
+  /** A valid access token to call your own API with. Ask for it before each call instead of keeping it. */
+  getAccessToken(session: KarmancosSession): Promise<string>;
+  /** Tells when the session is opened, renewed or closed, in this tab or in another. Returns a function that stops it. */
+  onSessionChange(listener: (session: KarmancosSession | null) => void): () => void;
+  /** Leaves this app. `everywhere` also closes the Karmancos ID session of this device. */
+  signOut(session: KarmancosSession, options?: { everywhere?: boolean; returnTo?: string }): Promise<void>;
   revoke(session: KarmancosSession): Promise<void>;
   /** Returns a function that removes the button. */
   renderButton(container: HTMLElement, options?: SignInOptions & {
@@ -87,6 +102,8 @@ export function createKarmancosID(options: {
   clientId: string;
   redirectUri: string;
   scopes?: readonly KarmancosScope[];
+  /** Where the session is kept: `"memory"` (default) is lost on reload, `"session"` lasts as long as the tab, `"local"` stays. */
+  storage?: "memory" | "session" | "local";
 }): KarmancosIDClient;
 
 export function completePopup(): boolean;

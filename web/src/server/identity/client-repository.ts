@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
+import type { Sharp } from "sharp";
 import { decryptClientSecret, encryptClientSecret } from "./client-secret";
 import { preserved, reference, subjectSector } from "./continuity";
 import { binaryBuffer, getStore } from "./storage";
@@ -77,10 +78,10 @@ export async function createClient(input: ClientInput): Promise<{ client: OAuthC
     _id: randomUUID(), clientId: `kmc_${randomToken(18)}`, clientName: name,
     ...credentials?.fields,
     clientAuthenticationMethods: credentials ? ["client_secret_basic"] : ["none"],
-    authorizationGrantTypes: credentials ? ["authorization_code", "refresh_token"] : ["authorization_code"],
+    authorizationGrantTypes: ["authorization_code", "refresh_token"],
     ...Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined)) as Omit<ClientInput, "name" | "clientType">,
     requireProofKey: true, requireAuthorizationConsent: true,
-    accessTokenTimeToLive: "PT5M", refreshTokenTimeToLive: "never", reuseRefreshTokens: false,
+    accessTokenTimeToLive: "PT1H", refreshTokenTimeToLive: credentials ? "never" : "P90D", reuseRefreshTokens: false,
     accessTokenFormat: "self-contained", clientIdIssuedAt: new Date(),
   };
   client.sectorIdentifier = subjectSector(client);
@@ -98,6 +99,16 @@ export function clientLogoUrl(client: Pick<OAuthClient, "clientId" | "logoConten
   if (!client.logoContentType || !client.logoUpdatedAt) return null;
   const version = new Date(client.logoUpdatedAt).getTime();
   return `/api/public/clients/${encodeURIComponent(client.clientId)}/logo?v=${version}`;
+}
+
+export const LOGO_TYPE = "image/png";
+
+/** Kept square and transparent, so it sits in the same tile as the letter it replaces. */
+export function drawLogo(image: Sharp, options: { enlarge?: boolean } = {}): Promise<Buffer> {
+  return image
+    .resize({ width: 256, height: 256, fit: "contain", withoutEnlargement: !options.enlarge, background: { r: 0, g: 0, b: 0, alpha: 0 } })
+    .png({ compressionLevel: 9 })
+    .toBuffer();
 }
 
 export const rawClientLogo = (client: OAuthClient): Buffer | null => binaryBuffer(client.logo);

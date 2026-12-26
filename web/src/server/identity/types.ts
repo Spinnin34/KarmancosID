@@ -93,6 +93,13 @@ export interface IdentitySession {
   webauthnChallenge?: { value: string; purpose: "register" | "sign-in" | "reauthenticate"; expiresAt: Date };
   pendingMfaSecretEncrypted?: string;
   pendingMfaSecretExpiresAt?: Date;
+  /**
+   * The `sid` apps receive. It survives signing in again on the same device, unlike the cookie. Sessions opened before
+   * it existed have none, and closing one of those still closes every app of the person.
+   */
+  publicId?: string;
+  /** Apps entered from this session (`OAuthClient._id`), so signing out only tells those. */
+  connectedClients?: string[];
 }
 
 export interface AuthorizationRequest {
@@ -144,6 +151,10 @@ export interface OAuthClient {
   logo?: Buffer | Uint8Array | Binary | null;
   logoContentType?: string | null;
   logoUpdatedAt?: Date | string | null;
+  /** `site` is a copy of the app's favicon, `upload` was chosen by an administrator and `none` means they removed it. */
+  logoSource?: "site" | "upload" | "none";
+  /** Last time the site was asked for its icon, so a site without one is not asked again on every start. */
+  logoCheckedAt?: Date;
   /** Account that requested the integration and can manage its credentials. */
   ownerId?: string;
 }

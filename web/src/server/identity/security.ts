@@ -6,6 +6,9 @@ import { identityClaims } from "./claims";
 import { passwordProblem } from "./password-policy";
 import { HttpError, type IdentityUser, type OAuthClient } from "./types";
 
+/** Many libraries end their own session when these tokens expire, so minutes here meant people signed out every few minutes. */
+export const TOKEN_LIFETIME_SECONDS = 60 * 60;
+
 export const randomToken = (bytes = 32) => randomBytes(bytes).toString("base64url");
 export const sha256 = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 export const normalizeEmail = (value: string) => value.trim().toLowerCase();
@@ -152,19 +155,18 @@ export async function signAccessToken(user: IdentityUser, client: OAuthClient, s
   const subject = await pairwiseSubject(user, client);
   const jwk = await signingJwks();
   const key = await getPrivateKey();
-  const expiresIn = 300;
   return new SignJWT({ scope: scopes.join(" "), client_id: client.clientId, email: scopes.includes("email") ? user.email : undefined })
     .setProtectedHeader({ alg: "RS256", kid: jwk.kid, typ: "at+jwt" })
     .setIssuer(issuer)
     .setSubject(subject)
     .setAudience(client.clientId)
     .setIssuedAt(Math.floor(now.getTime() / 1000))
-    .setExpirationTime(Math.floor(now.getTime() / 1000) + expiresIn)
+    .setExpirationTime(Math.floor(now.getTime() / 1000) + TOKEN_LIFETIME_SECONDS)
     .setJti(randomToken(16))
     .sign(key);
 }
 
-export interface AuthenticationEvent { time: Date; methods?: string[] }
+export interface AuthenticationEvent { time?: Date; methods?: string[]; sessionPublicId?: string }
 
 export async function signIdToken(
   user: IdentityUser, client: OAuthClient, scopes: string[], nonce?: string, authentication?: AuthenticationEvent, now = new Date(),
@@ -176,6 +178,7 @@ export async function signIdToken(
     // When the person proved who they are, not when this token was issued: apps rely on it for sensitive steps.
     auth_time: Math.floor((authentication?.time ?? now).getTime() / 1000),
     ...(authentication?.methods?.length ? { amr: authentication.methods } : {}),
+    ...(authentication?.sessionPublicId ? { sid: authentication.sessionPublicId } : {}),
     ...(nonce ? { nonce } : {}),
     ...identityClaims(user, client, scopes, getIssuer()),
   };
@@ -185,16 +188,18 @@ export async function signIdToken(
     .setSubject(await pairwiseSubject(user, client))
     .setAudience(client.clientId)
     .setIssuedAt(timestamp)
-    .setExpirationTime(timestamp + 300)
+    .setExpirationTime(timestamp + TOKEN_LIFETIME_SECONDS)
     .sign(key);
 }
 
-export async function signBackchannelLogoutToken(user: IdentityUser, client: OAuthClient, now = new Date()) {
+/** With `sessionPublicId` only that device signed out; without it, every session of the person must end. */
+export async function signBackchannelLogoutToken(user: IdentityUser, client: OAuthClient, sessionPublicId?: string, now = new Date()) {
   const jwk = await signingJwks();
   const key = await getPrivateKey();
   const timestamp = Math.floor(now.getTime() / 1000);
   return new SignJWT({
     sub: await pairwiseSubject(user, client),
+    ...(sessionPublicId ? { sid: sessionPublicId } : {}),
     events: { "http://schemas.openid.net/event/backchannel-logout": {} },
   })
     .setProtectedHeader({ alg: "RS256", kid: jwk.kid, typ: "logout+jwt" })

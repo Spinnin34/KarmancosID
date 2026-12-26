@@ -16,7 +16,7 @@
     "astro": "astro",
     "check": "astro check && tsc --noEmit",
     "lint": "eslint \"src/**/*.{ts,vue}\" \"scripts/**/*.{mjs,ts}\" \"tests/**/*.ts\" --max-warnings 0",
-    "test": "tsx --test tests/totp.test.ts tests/session.test.ts tests/identity.integration.test.ts ../sdk/test/sdk.test.js",
+    "test": "tsx --test tests/totp.test.ts tests/session.test.ts tests/site-icon.test.ts tests/ai-docs.test.ts tests/identity.integration.test.ts ../sdk/test/sdk.test.js",
     "test:e2e": "playwright test",
     "db:indexes": "node scripts/create-indexes.mjs"
   },

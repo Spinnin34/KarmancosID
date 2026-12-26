@@ -1,0 +1,30 @@
+---
+import InfoLayout from "../layouts/InfoLayout.astro";
+
+export const prerender = true;
+---
+
+<InfoLayout title="Privacidad" heading="Qué guarda Karmancos ID" description="Qué datos guarda Karmancos ID, quién los ve y cómo borrarlos.">
+  <section class="docs-section" aria-labelledby="datos">
+    <h2 id="datos">Lo que se guarda</h2>
+    <ul class="docs-list">
+      <li><strong>Tu cuenta.</strong> Nombre, usuario, correo y lo que añadas por tu cuenta: foto, teléfono, dirección, fecha de nacimiento, web o descripción.</li>
+      <li><strong>Tu contraseña</strong>, solo como un resumen cifrado que no permite recuperarla. Nadie puede leerla.</li>
+      <li><strong>Tus sesiones y tu actividad.</strong> Fechas, tipo de navegador y dispositivo, para que puedas revisarlas.</li>
+      <li><strong>Las aplicaciones que conectas</strong>, los permisos que les das y los datos que guardan en tu cuenta, que se cifran.</li>
+      <li><strong>Un contador de intentos</strong> ligado a tu conexión, para frenar a quien prueba contraseñas. No guarda la dirección IP en claro y se borra solo.</li>
+    </ul>
+  </section>
+  <section class="docs-section" aria-labelledby="quien">
+    <h2 id="quien">Quién lo ve</h2>
+    <div class="stack"><p>Cada aplicación recibe solo lo que aceptas al entrar, y puedes retirárselo desde <a href="/cuenta#apps">tu cuenta</a>. Lo que haga después con esos datos depende de su propia política.</p><p>La administración de Karmancos ID ve los datos básicos de las cuentas para poder ayudar. La página no incluye publicidad ni herramientas de seguimiento. El tráfico pasa por Cloudflare, que protege el servidor.</p></div>
+  </section>
+  <section class="docs-section" aria-labelledby="cookies">
+    <h2 id="cookies">Cookies</h2>
+    <p>Dos, y ambas necesarias: una mantiene tu sesión y la otra evita que otros sitios actúen en tu nombre. El navegador recuerda además si prefieres el tema claro u oscuro.</p>
+  </section>
+  <section class="docs-section" aria-labelledby="borrar">
+    <h2 id="borrar">Llevártelo o borrarlo</h2>
+    <p>En <a href="/cuenta#data">Datos y privacidad</a> puedes descargar una copia o eliminar la cuenta. Al eliminarla se borran el perfil, las llaves de acceso, los datos de las aplicaciones y tu actividad.</p>
+  </section>
+</InfoLayout>

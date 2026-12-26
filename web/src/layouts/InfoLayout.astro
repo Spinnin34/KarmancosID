@@ -1,0 +1,19 @@
+---
+import Layout from "./Layout.astro";
+
+interface Props { title: string; heading: string; description: string }
+const { title, heading, description } = Astro.props;
+---
+
+<Layout title={`${title} · Karmancos ID`} description={description}>
+  <div class="docs">
+    <header class="docs-top">
+      <a class="brand" href="/"><img src="/images/karmancos-id-mark.png" alt="" width="28" height="25" />Karmancos <span>ID</span></a>
+      <nav aria-label="Principal"><a href="/seguridad">Seguridad</a><a href="/privacidad">Privacidad</a><a href="/">Iniciar sesión</a></nav>
+    </header>
+    <main>
+      <section class="docs-hero"><h1>{heading}</h1><p>{description}</p></section>
+      <slot />
+    </main>
+  </div>
+</Layout>

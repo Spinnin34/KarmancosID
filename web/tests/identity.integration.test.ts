@@ -313,6 +313,8 @@ const codeVerifier = "v".repeat(64);
 async function signUp(prefix: string, password = "A-long-sentence-for-tests-1") {
   const jar: CookieJar = new Map();
   await initializeCsrf(jar);
+  // Every test signs up from the same address, which would soon reach the limit meant for real visitors.
+  await (await getStore()).collections.rateLimits.deleteMany({});
   const username = `${prefix}-${randomUUID().slice(0, 8)}`;
   const response = await call(jar, "/api/auth/register", {
     method: "POST", body: { username, firstName: "Ana", lastName: "Prueba", email: `${username}@example.test`, password },
@@ -464,7 +466,7 @@ test("replaying a code revokes the tokens it produced", async () => {
   assert.equal((await api(tokens.access_token, "/userinfo")).status, 401);
 });
 
-test("reusing a rotated refresh token closes the whole grant", async () => {
+test("a quick retry renews again, and reusing a rotated refresh token later closes the whole grant", async () => {
   const { jar } = await signUp("refresh");
   const { client, secret } = await createTestClient({ clientType: "confidential" });
   const credentials = { id: client.clientId, value: secret! };
@@ -474,13 +476,111 @@ test("reusing a rotated refresh token closes the whole grant", async () => {
   const second = await json(await refresh(first.refresh_token));
   assert.ok(second.refresh_token);
 
-  assert.equal((await refresh(first.refresh_token)).status, 400);
+  const retry = await refresh(first.refresh_token);
+  assert.equal(retry.status, 200, "two tabs renewing at once must not sign the person out");
   const { collections } = await getStore();
   const { sha256 } = await import("../src/server/identity/security");
   assert.ok(await collections.authorizations.findOne({ _id: sha256(String(second.refresh_token)) }), "a quick retry is not theft");
   await collections.authorizations.updateOne({ _id: sha256(String(first.refresh_token)) }, { $set: { consumedAt: new Date(Date.now() - 60_000) } });
   assert.equal((await refresh(first.refresh_token)).status, 400);
   assert.equal((await refresh(second.refresh_token)).status, 400, "the newest token of the family must be revoked");
+  assert.equal((await refresh((await json(retry)).refresh_token)).status, 400);
+});
+
+const claimsOf = (token: unknown) => JSON.parse(Buffer.from(String(token).split(".")[1], "base64url").toString("utf8")) as Record<string, unknown>;
+
+async function signInAgain(person: { username: string; password: string }) {
+  const jar: CookieJar = new Map();
+  await initializeCsrf(jar);
+  assert.equal((await call(jar, "/api/auth/login", { method: "POST", body: { identifier: person.username, password: person.password } })).status, 200);
+  return jar;
+}
+
+test("browser apps can renew their session, and tokens last an hour", async () => {
+  const { jar } = await signUp("renew");
+  const { client } = await createTestClient();
+  const first = await tokensFor(jar, client, "openid profile offline_access", "openid profile");
+  assert.equal(first.scope, "openid profile", "offline_access is accepted and adds nothing");
+  const claims = claimsOf(first.id_token);
+  assert.equal(Number(claims.exp) - Number(claims.iat), 3600);
+  const response = await tokenCall({ grant_type: "refresh_token", client_id: client.clientId, refresh_token: first.refresh_token! });
+  assert.equal(response.status, 200, await response.clone().text());
+  const renewed = await json(response);
+  assert.equal(claimsOf(renewed.id_token).sub, claims.sub);
+  assert.equal(claimsOf(renewed.id_token).sid, claims.sid);
+  assert.equal((await api(String(renewed.access_token), "/userinfo")).status, 200);
+  const { sha256 } = await import("../src/server/identity/security");
+  const stored = await (await getStore()).collections.authorizations.findOne({ _id: sha256(String(renewed.refresh_token)) });
+  assert.ok(stored?.expiresAt && stored.expiresAt.getTime() > Date.now() + 80 * 24 * 60 * 60_000);
+});
+
+test("apps with a secret can send it in the body, and only they can", async () => {
+  const { jar } = await signUp("secret-post");
+  const { client, secret } = await createTestClient({ clientType: "confidential" });
+  const exchange = async (extra: Record<string, string>) => {
+    const code = (await grantCode(jar, client.clientId, "openid")).searchParams.get("code")!;
+    return (await tokenCall({ grant_type: "authorization_code", client_id: client.clientId, code, redirect_uri: clientCallback, code_verifier: codeVerifier, ...extra })).status;
+  };
+  assert.equal(await exchange({ client_secret: secret! }), 200);
+  assert.equal(await exchange({ client_secret: "wrong" }), 401);
+  assert.equal(await exchange({}), 401);
+  const open = await createTestClient();
+  assert.equal((await tokenCall({ grant_type: "refresh_token", client_id: open.client.clientId, client_secret: "x", refresh_token: "x" })).status, 401);
+});
+
+test("signing out on one device leaves the apps of the others open", async () => {
+  const person = await signUp("devices");
+  const { client } = await createTestClient();
+  const laptop = await tokensFor(person.jar, client, "openid");
+  const phoneJar = await signInAgain(person);
+  const phone = await tokensFor(phoneJar, client, "openid");
+  assert.notEqual(claimsOf(laptop.id_token).sid, claimsOf(phone.id_token).sid);
+
+  assert.equal((await call(phoneJar, "/api/auth/logout", { method: "POST" })).status, 204);
+  assert.equal((await api(phone.access_token, "/userinfo")).status, 401);
+  assert.equal((await tokenCall({ grant_type: "refresh_token", client_id: client.clientId, refresh_token: phone.refresh_token! })).status, 400);
+  assert.equal((await api(laptop.access_token, "/userinfo")).status, 200);
+  assert.equal((await call(person.jar, "/api/auth/me")).status, 200);
+
+  // Closing a device from the account takes its apps with it; that is what a lost phone needs.
+  const lostJar = await signInAgain(person);
+  const lost = await tokensFor(lostJar, client, "openid");
+  assert.equal((await call(person.jar, "/api/account/sessions/revoke-others", { method: "POST" })).status, 200);
+  assert.equal((await call(lostJar, "/api/auth/me")).status, 401);
+  assert.equal((await api(lost.access_token, "/userinfo")).status, 401);
+  assert.equal((await api(laptop.access_token, "/userinfo")).status, 200);
+});
+
+test("signing in again on the same device keeps its sid, and a session without one still closes everything", async () => {
+  const person = await signUp("same-device");
+  const { client } = await createTestClient();
+  const before = await tokensFor(person.jar, client, "openid");
+  assert.equal((await call(person.jar, "/api/auth/login", { method: "POST", body: { identifier: person.username, password: person.password } })).status, 200);
+  const later = await tokensFor(person.jar, client, "openid");
+  assert.equal(claimsOf(later.id_token).sid, claimsOf(before.id_token).sid);
+
+  const oldJar = await signInAgain(person);
+  const { collections } = await getStore();
+  await collections.sessions.updateOne({ _id: sessionKey(oldJar.get("KARMANCOSID")!) }, { $unset: { publicId: "", connectedClients: "" } });
+  const old = await tokensFor(oldJar, client, "openid");
+  assert.equal(claimsOf(old.id_token).sid, undefined);
+  assert.equal((await call(oldJar, "/api/auth/logout", { method: "POST" })).status, 204);
+  assert.equal((await api(old.access_token, "/userinfo")).status, 401);
+  assert.equal((await api(later.access_token, "/userinfo")).status, 401);
+});
+
+test("the sign-out page can return to the app that sent the person", async () => {
+  const { jar } = await signUp("rp-logout");
+  const { client } = await createTestClient({ postLogoutRedirectUris: [`${clientOrigin}/bye`] });
+  const { id_token: hint } = await tokensFor(jar, client, "openid");
+  const page = await call(jar, `/connect/logout?${new URLSearchParams({ id_token_hint: hint, post_logout_redirect_uri: `${clientOrigin}/bye` })}`);
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get("content-security-policy")!, /form-action 'self' https:\/\/client\.example\.test;/);
+  assert.notEqual(page.headers.get("referrer-policy"), "no-referrer");
+  const done = await call(jar, "/connect/logout", { method: "POST", body: new URLSearchParams({
+    _csrf: jar.get("XSRF-TOKEN")!, client_id: client.clientId, post_logout_redirect_uri: `${clientOrigin}/bye`,
+  }) });
+  assert.equal(done.headers.get("location"), `${clientOrigin}/bye`);
 });
 
 test("editing the origins of an app keeps the identifier of its users", async () => {

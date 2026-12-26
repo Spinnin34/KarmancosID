@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { decodeJwt } from "jose";
-import { randomToken, sha256, getIssuer, signAccessToken, signIdToken, signingJwks, verifyAccessToken, verifyIdTokenHint, normalizeEmail, secureEqual } from "./security";
+import { TOKEN_LIFETIME_SECONDS, randomToken, sha256, getIssuer, signAccessToken, signIdToken, signingJwks, verifyAccessToken, verifyIdTokenHint, normalizeEmail, secureEqual } from "./security";
 import { authenticateAccessToken, corsHeaders } from "./access-token";
 import { isAuthorizationRequestCurrent } from "./auth-flow";
 import { detailClaims, identityClaims } from "./claims";
@@ -13,9 +13,10 @@ import { empty, json, readForm } from "./http";
 import { HttpError, type AuthorizationRequest, type IdentityUser, type OAuthClient } from "./types";
 
 const AUTH_CODE_SECONDS = 5 * 60;
-const ACCESS_TOKEN_SECONDS = 5 * 60;
+/** Browser apps keep the token within reach of the page, so an unused one runs out; each renewal starts the count again. */
+const PUBLIC_REFRESH_TOKEN_MS = 90 * 24 * 60 * 60_000;
 const CONSUMED_REFRESH_TOKEN_MS = 30 * 24 * 60 * 60_000;
-const REFRESH_RETRY_GRACE_MS = 30_000;
+const REFRESH_RETRY_GRACE_MS = 60_000;
 
 export async function oauthEndpoint(request: Request, path: string): Promise<Response | null> {
   const method = request.method.toUpperCase();
@@ -46,7 +47,8 @@ async function authorize(request: Request): Promise<Response> {
   const redirectUri = params.get("redirect_uri") || "";
   const responseType = params.get("response_type") || "";
   const state = params.get("state") || "";
-  const scopes = [...new Set((params.get("scope") || "").split(/\s+/).filter(Boolean))];
+  // Libraries ask for `offline_access` to get a refresh token. Every app gets one here, so it is accepted and grants nothing.
+  const scopes = [...new Set((params.get("scope") || "").split(/\s+/).filter((scope) => scope && scope !== "offline_access"))];
   const nonce = params.get("nonce") || undefined;
   const codeChallenge = params.get("code_challenge") || "";
   const challengeMethod = params.get("code_challenge_method") || "";
@@ -157,10 +159,12 @@ async function issueCode(session: NonNullable<Awaited<ReturnType<typeof loadSess
     _id: sha256(code), kind: "authorization_code", clientId: client.clientId, registeredClientId: client._id,
     principalName: normalizeEmail(session.user.email), userId: session.user._id, redirectUri: pending.redirectUri,
     scopes, codeChallenge: pending.codeChallenge, nonce: pending.nonce, createdAt: now, grantId: randomToken(16),
+    ...(session.session.publicId ? { sessionPublicId: session.session.publicId } : {}),
     authTime: lastAuthentication(session.session), amr: session.session.authenticationMethods ?? [],
     expiresAt: new Date(now.getTime() + AUTH_CODE_SECONDS * 1000),
   });
   delete session.session.requestedAuthorization;
+  session.session.connectedClients = [...new Set([...session.session.connectedClients ?? [], client._id])];
   await saveSession(session);
   await collections.consents.updateOne({ _id: consentId(client._id, session.user.email) }, { $set: { lastUsedAt: now } });
   await logAudit(session.user.email, "oauth.authorization_code_issued", client.clientName);
@@ -212,7 +216,9 @@ async function authenticateClient(request: Request, form: URLSearchParams) {
   }
   const client = await getClientByClientId(clientId);
   if (!client) throw new HttpError(401, "invalid_client");
-  if (!(client.clientAuthenticationMethods ?? []).includes(authMethod)) throw new HttpError(401, "invalid_client");
+  // Libraries differ in how they send the secret. Both ways prove the same thing, so a client with a secret can use either.
+  const isPublic = (client.clientAuthenticationMethods ?? []).includes("none");
+  if (isPublic !== (authMethod === "none")) throw new HttpError(401, "invalid_client");
   if (authMethod === "none") {
     if (secret) throw new HttpError(401, "invalid_client");
   } else if (!secret || !await compareClientSecret(client, secret)) {
@@ -250,14 +256,13 @@ async function exchangeCode(form: URLSearchParams, client: OAuthClient, cors: He
 }
 
 async function refreshAccessToken(form: URLSearchParams, client: OAuthClient, cors: HeadersInit) {
-  if (!(client.authorizationGrantTypes ?? []).includes("refresh_token")) return oauthJson({ error: "unauthorized_client" }, 400, cors);
   const raw = form.get("refresh_token") || "";
   if (!raw) return oauthJson({ error: "invalid_grant" }, 400, cors);
   const { collections } = await getStore();
   const hash = sha256(raw);
   const now = new Date();
   // Keep a marker of the rotated token so a second use can be recognised as theft.
-  const refresh = await collections.authorizations.findOneAndUpdate(
+  let refresh = await collections.authorizations.findOneAndUpdate(
     {
       _id: hash, kind: "refresh_token", clientId: client.clientId, consumedAt: { $exists: false },
       $or: [{ expiresAt: { $gt: now } }, { expiresAt: { $exists: false } }],
@@ -267,12 +272,14 @@ async function refreshAccessToken(form: URLSearchParams, client: OAuthClient, co
   );
   if (!refresh) {
     const reused = await collections.authorizations.findOne({ _id: hash, kind: "refresh_token", clientId: client.clientId });
-    // A short grace period tells a network retry apart from a stolen token.
-    if (reused?.consumedAt && now.getTime() - reused.consumedAt.getTime() > REFRESH_RETRY_GRACE_MS) {
+    if (!reused?.consumedAt) return oauthJson({ error: "invalid_grant" }, 400, cors);
+    if (now.getTime() - reused.consumedAt.getTime() > REFRESH_RETRY_GRACE_MS) {
       await revokeGrant(reused.grantId);
       if (reused.principalName) await logAudit(reused.principalName, "oauth.refresh_token_reuse_blocked", client.clientName);
+      return oauthJson({ error: "invalid_grant" }, 400, cors);
     }
-    return oauthJson({ error: "invalid_grant" }, 400, cors);
+    // Two tabs renewing at once, or an answer lost on the way: refusing here signed people out for no reason.
+    refresh = reused;
   }
   const user = await collections.users.findOne({ _id: refresh.userId, active: true });
   if (!user) return oauthJson({ error: "invalid_grant" }, 400, cors);
@@ -286,10 +293,13 @@ async function revokeGrant(grantId: string | undefined) {
   await collections.authorizations.deleteMany({ grantId });
 }
 
-interface TokenGrant { grantId?: string; authTime?: Date; amr?: string[]; nonce?: string }
+interface TokenGrant { grantId?: string; sessionPublicId?: string; authTime?: Date; amr?: string[]; nonce?: string }
 
 async function createTokenResponse(user: IdentityUser, client: OAuthClient, scopes: string[], grant: TokenGrant, cors: HeadersInit) {
-  const family = { grantId: grant.grantId ?? randomToken(16), authTime: grant.authTime, amr: grant.amr };
+  const family = {
+    grantId: grant.grantId ?? randomToken(16), authTime: grant.authTime, amr: grant.amr,
+    ...(grant.sessionPublicId ? { sessionPublicId: grant.sessionPublicId } : {}),
+  };
   const accessToken = await signAccessToken(user, client, scopes);
   const now = new Date();
   const accessClaims = await verifyAccessToken(accessToken);
@@ -299,19 +309,18 @@ async function createTokenResponse(user: IdentityUser, client: OAuthClient, scop
     principalName: normalizeEmail(user.email), userId: user._id, scopes, expiresAt: new Date(Number(accessClaims.payload.exp) * 1000), createdAt: now, ...family,
   });
   const payload: Record<string, unknown> = {
-    access_token: accessToken, token_type: "Bearer", expires_in: ACCESS_TOKEN_SECONDS, scope: scopes.join(" "),
+    access_token: accessToken, token_type: "Bearer", expires_in: TOKEN_LIFETIME_SECONDS, scope: scopes.join(" "),
   };
   if (scopes.includes("openid")) payload.id_token = await signIdToken(
-    user, client, scopes, grant.nonce, grant.authTime ? { time: grant.authTime, methods: grant.amr } : undefined, now,
+    user, client, scopes, grant.nonce, { time: grant.authTime, methods: grant.amr, sessionPublicId: grant.sessionPublicId }, now,
   );
-  if ((client.authorizationGrantTypes ?? []).includes("refresh_token")) {
-    const refreshToken = randomToken(48);
-    await collections.authorizations.insertOne({
-      _id: sha256(refreshToken), kind: "refresh_token", clientId: client.clientId, registeredClientId: client._id,
-      principalName: normalizeEmail(user.email), userId: user._id, scopes, createdAt: now, ...family,
-    });
-    payload.refresh_token = refreshToken;
-  }
+  const refreshToken = randomToken(48);
+  await collections.authorizations.insertOne({
+    _id: sha256(refreshToken), kind: "refresh_token", clientId: client.clientId, registeredClientId: client._id,
+    principalName: normalizeEmail(user.email), userId: user._id, scopes, createdAt: now, ...family,
+    ...((client.clientAuthenticationMethods ?? []).includes("none") ? { expiresAt: new Date(now.getTime() + PUBLIC_REFRESH_TOKEN_MS) } : {}),
+  });
+  payload.refresh_token = refreshToken;
   return oauthJson(payload, 200, cors);
 }
 
@@ -324,7 +333,7 @@ async function userinfo(request: Request) {
     );
   } catch (error) {
     if (!(error instanceof HttpError)) throw error;
-    return oauthJson({ error: "invalid_token" }, 401, { "WWW-Authenticate": 'Bearer error="invalid_token"' });
+    return oauthJson({ error: "invalid_token" }, 401, { "WWW-Authenticate": 'Bearer error="invalid_token"', "Access-Control-Allow-Origin": "*" });
   }
 }
 
@@ -421,7 +430,7 @@ async function logout(request: Request) {
       ["post_logout_redirect_uri", redirectUri || ""],
       ["state", state],
     ].filter(([, value]) => value).map(([name, value]) => `<input type="hidden" name="${name}" value="${escapeHtml(value)}">`).join("");
-    return messagePage("Cerrar sesión", `<h1>¿Quieres cerrar sesión?</h1><p>Se cerrará tu sesión de Karmancos ID y se avisará a las aplicaciones conectadas.</p><form method="post" action="/connect/logout"><input type="hidden" name="_csrf" value="${escapeHtml(session.session.csrfToken)}">${hidden}<button type="submit">Cerrar sesión</button></form><a href="/cuenta">Cancelar</a>`);
+    return messagePage("Cerrar sesión", `<h1>¿Quieres cerrar sesión?</h1><p>Se cerrará tu sesión de Karmancos ID y se avisará a las aplicaciones conectadas.</p><form method="post" action="/connect/logout"><input type="hidden" name="_csrf" value="${escapeHtml(session.session.csrfToken)}">${hidden}<button type="submit">Cerrar sesión</button></form><a href="/cuenta">Cancelar</a>`, 200, target);
   }
 
   if (!form) throw new HttpError(405, "Método no permitido.");
@@ -475,20 +484,23 @@ function localError(_error: string, description: string, status = 400) {
 }
 
 /** Small self-contained page for the few protocol screens served outside Astro. `body` must already be escaped. */
-function messagePage(title: string, body: string, status = 200) {
+function messagePage(title: string, body: string, status = 200, formTarget = "/") {
   const style = ":root{color-scheme:light dark;--bg:#f6f7f9;--card:#fff;--ink:#15181d;--soft:#5b6470;--line:#dfe3e8;--brand:#c73650}"
     + "@media(prefers-color-scheme:dark){:root{--bg:#0e1013;--card:#16191d;--ink:#f1f3f5;--soft:#a3acb7;--line:#2a2f36;--brand:#e8637a}}"
     + "*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--bg);color:var(--ink);font:16px/1.55 'Segoe UI',system-ui,sans-serif}"
     + "main{width:100%;max-width:420px;padding:36px 32px;background:var(--card);border:1px solid var(--line);border-radius:20px}img{display:block;width:40px;height:40px;margin-bottom:24px}"
     + "h1{margin:0 0 10px;font-size:24px;line-height:1.25;letter-spacing:-.02em}p{margin:0 0 24px;color:var(--soft)}"
     + "button{width:100%;min-height:46px;margin-bottom:16px;border:0;border-radius:12px;background:var(--brand);color:#fff;font:600 15px 'Segoe UI',system-ui,sans-serif;cursor:pointer}a{color:var(--brand);font-weight:600;text-underline-offset:4px}:focus-visible{outline:2px solid var(--brand);outline-offset:3px}";
+  // The browser applies `form-action` to the redirect that follows the form too, so the app waiting for the person has to be in it.
+  const returnsTo = formTarget.startsWith("/") ? "" : ` ${new URL(formTarget).origin}`;
   return new Response(`<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} · Karmancos ID</title><style>${style}</style></head><body><main><img src="/images/karmancos-id-mark.png" alt="">${body}</main></body></html>`, {
     status,
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
-      "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-      "Referrer-Policy": "no-referrer",
+      "Content-Security-Policy": `default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'${returnsTo}; frame-ancestors 'none'; base-uri 'none'`,
+      // `no-referrer` would make the form send `Origin: null`, which the CSRF check refuses.
+      "Referrer-Policy": "same-origin",
       "X-Content-Type-Options": "nosniff",
       "X-Frame-Options": "DENY",
     },

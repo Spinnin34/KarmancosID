@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, useTemplateRef } from "vue";
-import { Trash2, Upload } from "@lucide/vue";
+import { Globe, Trash2, Upload } from "@lucide/vue";
 import AppMark from "@/components/ui/AppMark.vue";
 import Button from "@/components/ui/Button.vue";
 import Input from "@/components/ui/Input.vue";
@@ -43,6 +43,13 @@ const changeLogo = (event: Event) => run("logo", async () => {
   emit("logo");
   notify("Logotipo actualizado");
 });
+const useSiteIcon = () => run("site-icon", async () => {
+  if (!current) return;
+  const result = await identityApi<{ logo: string | null }>(`/api/admin/clients/${encodeURIComponent(current.id)}/logo/site`, { method: "POST" });
+  logo.value = result.logo;
+  emit("logo");
+  notify("Icono del sitio guardado");
+});
 const removeLogo = () => run("logo", async () => {
   if (!current) return;
   await identityApi(`/api/admin/clients/${encodeURIComponent(current.id)}/logo`, { method: "DELETE" });
@@ -80,12 +87,13 @@ const submit = () => run("save", async () => {
       <AppMark :name="form.name || current.name" :logo="logo" />
       <div class="photo-actions">
         <Button variant="outline" color="secondary" :prefix-icon="Upload" :loading="busy === 'logo'" @click="picker?.click()">{{ logo ? "Cambiar logotipo" : "Subir logotipo" }}</Button>
+        <Button variant="outline" color="secondary" :prefix-icon="Globe" :loading="busy === 'site-icon'" :disabled="Boolean(busy)" @click="useSiteIcon">Usar el icono del sitio</Button>
         <Button v-if="logo" variant="outline" color="secondary" :prefix-icon="Trash2" :disabled="Boolean(busy)" @click="removeLogo">Quitar</Button>
         <input ref="picker" class="sr-only" type="file" accept="image/png,image/jpeg,image/webp" tabindex="-1" aria-label="Elegir logotipo" @change="changeLogo" />
       </div>
-      <p class="small muted">PNG, JPG o WebP, hasta 1 MB. Lo guardamos aquí: la aplicación no puede cambiarlo después.</p>
+      <p class="small muted">Al conectar una aplicación copiamos el icono de su web. También puedes subir un PNG, JPG o WebP de hasta 1 MB. Se guarda aquí: la aplicación no puede cambiarlo después.</p>
     </div>
-    <p v-else class="notice span">Podrás subir el logotipo en cuanto crees la aplicación.</p>
+    <p v-else class="notice span">Usaremos el icono de su web. Podrás cambiarlo en cuanto crees la aplicación.</p>
     <Input id="client-description" v-model="form.description" class="span" label="Descripción (opcional)" maxlength="200" />
     <Input id="client-homepage" v-model="form.homepageUrl" label="Página principal (opcional)" placeholder="https://" inputmode="url" />
     <Input id="client-privacy" v-model="form.privacyPolicyUrl" label="Política de privacidad (opcional)" placeholder="https://" inputmode="url" />

@@ -54,6 +54,9 @@ for (const route of ["/", "/isolated"]) {
     await expect(page.locator("#result")).not.toContainText("email");
     expect(popup.isClosed()).toBe(true);
 
+    await page.reload();
+    await expect(page.locator("#result")).toContainText("Sesión recuperada: Alba Serrano");
+
     // What the app stored is visible and removable from the account.
     await page.goto("/cuenta#data");
     await expect(page.getByText("Última visita")).toBeVisible();
@@ -247,6 +250,28 @@ test("a confirmation opens above the dialog that asked for it, and Escape closes
   await expect(page.getByRole("button", { name: "Gestionar a Daniel" })).toBeFocused();
 });
 
+test("an app sends the person to sign out and gets them back", async ({ page }) => {
+  await page.goto("/registro");
+  await register(page);
+  await expect(page).toHaveURL(/\/cuenta/);
+  await page.goto("/connect/logout");
+  await page.getByRole("button", { name: "Cerrar sesión" }).click();
+  await expect(page.getByRole("heading", { name: "Inicia sesión" })).toBeVisible();
+});
+
+test("visitors can check who runs the site, and models find the guide", async ({ page }) => {
+  await page.goto("/login");
+  await page.getByRole("link", { name: "Seguridad" }).click();
+  await expect(page.getByRole("heading", { name: "Si tu antivirus la bloquea" })).toBeVisible();
+  await page.getByRole("link", { name: "Privacidad" }).click();
+  await expect(page.getByRole("heading", { name: "Qué guarda Karmancos ID" })).toBeVisible();
+  for (const path of ["/llms.txt", "/llms-full.txt", "/.well-known/security.txt"]) {
+    const response = await page.request.get(path);
+    expect(response.status(), path).toBe(200);
+    expect(response.headers()["content-type"]).toContain("text/plain");
+  }
+});
+
 test("the developers page documents the integration and takes requests", async ({ page }) => {
   await page.goto("/desarrolladores");
   await page.getByLabel("Nombre de la aplicación").fill("Agenda");
@@ -260,7 +285,7 @@ test("the developers page documents the integration and takes requests", async (
 for (const width of [320, 460, 900]) {
   test(`no page scrolls sideways at ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 760 });
-    const preview = ["/login?preview=1", "/registro?preview=1", "/consent?preview=1&client_id=demo-client&state=x&scope=profile%20data", "/desarrolladores?preview=1",
+    const preview = ["/login?preview=1", "/registro?preview=1", "/consent?preview=1&client_id=demo-client&state=x&scope=profile%20data", "/desarrolladores?preview=1", "/seguridad?preview=1", "/privacidad?preview=1",
       ...["home", "personal", "security", "devices", "activity", "apps", "data", "integrations"].map((id) => `/cuenta?preview=1#${id}`),
       ...["overview", "applications", "clients", "users", "sessions", "activity"].map((id) => `/admin?preview=1#${id}`)];
     for (const path of preview) {

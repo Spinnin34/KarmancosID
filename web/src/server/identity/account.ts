@@ -4,7 +4,7 @@ import { parseAccountDetails } from "./account-details";
 import { activeSessionFilter, addSessionCookies, clearAuthCookies, loadSession, requireAuthenticated, requireCsrf, requireRecentAuthentication } from "./session";
 import { clientLogoUrl, newClientSecret, readClientSecret, removeGrantForClientAndPrincipal } from "./client-repository";
 import { entryValue } from "./data-api";
-import { notifyClientOfUserLogout, revokeIdentityAccess } from "./logout";
+import { endIdentitySession, notifyClientOfUserLogout, revokeIdentityAccess } from "./logout";
 import { consumeRateLimit, describeDevice, logAudit } from "./operations";
 import { pictureUrl, updateUserIdentity, userResponse } from "./user-repository";
 import { empty, json, readFormData, readJson, requireString } from "./http";
@@ -211,13 +211,14 @@ export async function accountEndpoint(request: Request, path: string): Promise<R
     const selected = sessions.find((item) => sessionReference(item._id) === sessionMatch[1]);
     if (!selected) throw new HttpError(404, "La sesión ya no existe.");
     if (selected._id === context.session._id) throw new HttpError(409, "Usa Cerrar sesión para terminar la sesión actual.");
-    await collections.sessions.deleteOne({ _id: selected._id });
+    await endIdentitySession(selected);
     await logAudit(user.email, "session.revoked", sessionMatch[1], request);
     return empty();
   }
 
   if (path === "/api/account/sessions/revoke-others" && method === "POST") {
-    await collections.sessions.deleteMany({ email: normalizeEmail(user.email), _id: { $ne: context.session._id } });
+    const others = await collections.sessions.find({ email: normalizeEmail(user.email), _id: { $ne: context.session._id } }).toArray();
+    await Promise.all(others.map((session) => endIdentitySession(session)));
     await logAudit(user.email, "sessions.others_revoked", user.email, request);
     return json({ message: "Se cerraron las otras sesiones." });
   }

@@ -48,9 +48,11 @@ const demo = `<!doctype html><html lang="es"><meta charset="utf-8"><title>Cuader
 <script type="module">
 import { createKarmancosID, completePopup } from "/sdk.js";
 if (!completePopup()) {
-  const id = createKarmancosID({ issuer: "${issuer}", clientId: "kmc_demo_local", redirectUri: location.origin + "/callback", scopes: ["profile", "email", "data", "data.shared"] });
+  const id = createKarmancosID({ issuer: "${issuer}", clientId: "kmc_demo_local", redirectUri: location.origin + "/callback", storage: "local", scopes: ["profile", "email", "data", "data.shared"] });
   const result = document.getElementById("result");
   const prompt = new URLSearchParams(location.search).get("prompt") ?? undefined;
+  const saved = await id.restore();
+  if (saved) result.textContent = "Sesión recuperada: " + saved.user.name;
   id.renderButton(document.getElementById("button"), { prompt,
     onSuccess: async (session) => {
       if (session.scopes.includes("data")) await id.data.set(session, "visits", { last: Date.now() }, { label: "Última visita", shared: true });

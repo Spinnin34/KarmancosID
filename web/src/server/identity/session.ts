@@ -235,6 +235,9 @@ export async function rotateSession(request: Request, context: SessionContext, u
   const now = new Date();
   const expirySeconds = sessionExpirySeconds(user, options.mfaVerifiedAt);
   const sid = randomToken(32);
+  // Confirming who you are on the same device continues the session its apps already know.
+  const continues = prior.userId === user._id;
+  const publicId = continues ? prior.publicId : randomToken(16);
   const next: IdentitySession = {
     _id: sessionKey(sid),
     version: 2,
@@ -249,6 +252,8 @@ export async function rotateSession(request: Request, context: SessionContext, u
     userAgent: request.headers.get("user-agent")?.slice(0, 512),
     ...(isAuthorizationRequestCurrent(prior.requestedAuthorization) ? { requestedAuthorization: prior.requestedAuthorization } : {}),
     ...(options.mfaVerifiedAt ? { mfaVerifiedAt: options.mfaVerifiedAt } : {}),
+    ...(publicId ? { publicId } : {}),
+    ...(continues && prior.connectedClients ? { connectedClients: prior.connectedClients } : {}),
   };
   await collections.sessions.insertOne(next);
   const nextContext = { sid, session: next, user, isNew: true } satisfies SessionContext;

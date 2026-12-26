@@ -1,0 +1,40 @@
+---
+import InfoLayout from "../layouts/InfoLayout.astro";
+import { getIssuer } from "../server/identity/security";
+
+export const prerender = true;
+
+const issuer = getIssuer();
+const host = new URL(issuer).host;
+---
+
+<InfoLayout title="Seguridad" heading="Cómo saber que estás en Karmancos ID" description="Qué es Karmancos ID, cómo reconocer la página auténtica y qué hacer si un antivirus la bloquea.">
+  <section class="docs-section" aria-labelledby="que-es">
+    <h2 id="que-es">Qué es</h2>
+    <div class="stack"><p>Karmancos ID es la cuenta con la que se entra en los servicios Karmancos y en las aplicaciones que se conectan a ellos. No es un banco, ni una red social, ni pertenece a otra empresa.</p><p>El código es público: <a href="https://github.com/Spinnin34/KarmancosID">github.com/Spinnin34/KarmancosID</a>.</p></div>
+  </section>
+  <section class="docs-section" aria-labelledby="reconocer">
+    <h2 id="reconocer">Cómo reconocerla</h2>
+    <ul class="docs-list">
+      <li>La barra de direcciones muestra <strong>{host}</strong>, también cuando se abre en una ventana pequeña.</li>
+      <li>Tu contraseña de Karmancos solo se escribe aquí. Las aplicaciones nunca la reciben ni deben pedírtela.</li>
+      <li>Karmancos ID no envía correos. Si te llega uno pidiendo tu contraseña, no es nuestro.</li>
+      <li>Nunca te pediremos datos bancarios ni que descargues un programa.</li>
+    </ul>
+  </section>
+  <section class="docs-section" aria-labelledby="antivirus">
+    <h2 id="antivirus">Si tu antivirus la bloquea</h2>
+    <div class="stack">
+      <p>Algunos antivirus desconfían de las páginas de acceso poco conocidas y las marcan por precaución. No desactives tu antivirus.</p>
+      <ol class="docs-list">
+        <li>Comprueba que la dirección bloqueada es exactamente <strong>{host}</strong>. Si es otra, no entres.</li>
+        <li>Si es esta, usa la opción del aviso para informar de un falso positivo. Así deja de bloquearse para todos.</li>
+        <li>Cuéntaselo a quien te dio acceso, con el nombre del antivirus y una captura del aviso.</li>
+      </ol>
+    </div>
+  </section>
+  <section class="docs-section" aria-labelledby="avisar">
+    <h2 id="avisar">Avisar de un problema</h2>
+    <p>Si has encontrado un fallo de seguridad, sigue la <a href="https://github.com/Spinnin34/KarmancosID/security/policy">política de seguridad</a>. Si crees que alguien ha entrado en tu cuenta, cambia la contraseña y cierra las otras sesiones desde <a href="/cuenta#security">tu cuenta</a>.</p>
+  </section>
+</InfoLayout>

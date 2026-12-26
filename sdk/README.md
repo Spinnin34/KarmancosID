@@ -20,7 +20,10 @@ const karmancos = createKarmancosID({
   clientId: "kmc_...",
   redirectUri: "https://mi-sitio.com/auth/callback",
   scopes: ["profile", "email"],
+  storage: "local",
 });
+
+const session = await karmancos.restore(); // null si hay que entrar
 
 karmancos.renderButton(document.getElementById("entrar"), {
   onSuccess: (session) => console.log(session.user.name),
@@ -40,6 +43,19 @@ if (!completePopup()) {
   const session = await karmancos.completeRedirect();
 }
 ```
+
+## Conservar la sesión
+
+Con `storage: "local"` la sesión sobrevive a recargas y se comparte entre pestañas; con `"session"` dura lo que la pestaña. Por defecto es `"memory"` y se pierde al recargar.
+
+| Método | Uso |
+| --- | --- |
+| `restore()` | Recupera la sesión al cargar la página, o devuelve `null`. |
+| `getAccessToken(session)` | Token válido para llamar a tu API. |
+| `onSessionChange(listener)` | Avisa al entrar, renovar y salir, también desde otra pestaña. |
+| `signOut(session, { everywhere, returnTo })` | Sale de la aplicación y, con `everywhere`, de Karmancos ID en ese dispositivo. |
+
+Los tokens se renuevan solos. Un fallo de conexión da el error `network` y no cierra la sesión; `session_expired` sí significa que hay que volver a entrar. Lo guardado en `"local"` está al alcance de cualquier script de tu página: evita HTML sin escapar y define una política CSP.
 
 ## Opciones de `signIn`
 
@@ -71,7 +87,7 @@ Añade `shared: true` para que otras aplicaciones con el permiso `data.shared` p
 ## Qué conviene saber
 
 - Comprueba `session.scopes`: la persona puede rechazar permisos.
-- Los tokens viven en memoria y no se usan secretos de cliente. `session.expiresAt` indica cuándo hay que volver a entrar.
+- No se usan secretos de cliente. `session.expiresAt` indica cuándo caduca ese token, no la sesión.
 - El correo llega como dato de perfil. Trata `email_verified` como `false` salvo que sea `true` de forma explícita.
 
 ## Publicación

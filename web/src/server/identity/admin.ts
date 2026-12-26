@@ -1,10 +1,11 @@
 import { getStore } from "./storage";
 import { adminRecoveryEndpoint } from "./account-recovery";
 import sharp, { type Metadata, type Sharp } from "sharp";
-import { clientLogoUrl, createClient, invalidateClientAuthorizations, newClientSecret, readClientSecret, removeGrantsForClient } from "./client-repository";
+import { adoptSiteIcon } from "./site-icon";
+import { LOGO_TYPE, clientLogoUrl, createClient, drawLogo, invalidateClientAuthorizations, newClientSecret, readClientSecret, removeGrantsForClient } from "./client-repository";
 import { subjectSector } from "./continuity";
 import { empty, json, readFormData, readJson, requireString } from "./http";
-import { revokeIdentityAccess } from "./logout";
+import { endIdentitySession, revokeIdentityAccess } from "./logout";
 import { describeDevice, logAudit } from "./operations";
 import { hashPassword } from "./password";
 import { validateScopes } from "./scopes";
@@ -45,6 +46,7 @@ export async function adminEndpoint(request: Request, path: string): Promise<Res
     if (clientType !== "public" && clientType !== "confidential") throw new HttpError(400, "Elige un cliente público o confidencial.");
     const settings = clientSettings(input);
     const { client, secret } = await createClient({ ...settings, clientType, scopes: validateScopes(input.scopes) });
+    void adoptSiteIcon(client);
     await logAudit(context.user.email, "client.created", client.clientName, request);
     return json({ id: client._id, clientId: client.clientId, clientSecret: secret }, 201);
   }
@@ -76,14 +78,25 @@ export async function adminEndpoint(request: Request, path: string): Promise<Res
     const client = await collections.clients.findOne({ _id: decodeURIComponent(logoMatch[1]) });
     if (!client) throw new HttpError(404, "No se encontró ese sitio.");
     if (method === "DELETE") {
-      await collections.clients.updateOne({ _id: client._id }, { $unset: { logo: "", logoContentType: "", logoUpdatedAt: "" } });
+      await collections.clients.updateOne({ _id: client._id }, { $set: { logoSource: "none" }, $unset: { logo: "", logoContentType: "", logoUpdatedAt: "" } });
       if (client.logoContentType) await logAudit(context.user.email, "client.logo_removed", client.clientName, request);
       return json({ message: "Logotipo eliminado.", logo: null });
     }
     const { bytes, updatedAt } = await readClientLogo(request);
-    await collections.clients.updateOne({ _id: client._id }, { $set: { logo: bytes, logoContentType: LOGO_TYPE, logoUpdatedAt: updatedAt } });
+    await collections.clients.updateOne({ _id: client._id }, { $set: { logo: bytes, logoContentType: LOGO_TYPE, logoUpdatedAt: updatedAt, logoSource: "upload" } });
     await logAudit(context.user.email, "client.logo_changed", client.clientName, request);
     return json({ message: "Logotipo actualizado.", logo: clientLogoUrl({ ...client, logoContentType: LOGO_TYPE, logoUpdatedAt: updatedAt }) });
+  }
+
+  const iconMatch = path.match(/^\/api\/admin\/clients\/([^/]+)\/logo\/site$/);
+  if (method === "POST" && iconMatch) {
+    requireCsrf(request, context);
+    const client = await collections.clients.findOne({ _id: decodeURIComponent(iconMatch[1]) });
+    if (!client) throw new HttpError(404, "No se encontró ese sitio.");
+    const logo = await adoptSiteIcon(client, { replace: true });
+    if (!logo) throw new HttpError(422, "No se encontró un icono en el sitio. Revisa la página principal o sube el logotipo.");
+    await logAudit(context.user.email, "client.logo_changed", client.clientName, request);
+    return json({ message: "Icono del sitio guardado.", logo });
   }
 
   const editClient = path.match(/^\/api\/admin\/clients\/([^/]+)$/);
@@ -111,7 +124,7 @@ export async function adminEndpoint(request: Request, path: string): Promise<Res
       ...Object.fromEntries(Object.entries(optional).filter(([, value]) => value)),
       ...(clientTypeChanged ? {
         clientAuthenticationMethods: nextClientType === "public" ? ["none"] : ["client_secret_basic"],
-        authorizationGrantTypes: nextClientType === "public" ? ["authorization_code"] : ["authorization_code", "refresh_token"],
+        authorizationGrantTypes: ["authorization_code", "refresh_token"],
         requireProofKey: true,
       } : {}),
       ...credentials?.fields,
@@ -126,6 +139,8 @@ export async function adminEndpoint(request: Request, path: string): Promise<Res
       { _id: client._id },
       { $set: update, ...(Object.keys(unset).length ? { $unset: unset } : {}) },
     );
+    // A new home page may be the one that has the icon. A logo that is already there stays.
+    if (homepageUrl && homepageUrl !== client.homepageUrl) void adoptSiteIcon({ ...client, homepageUrl });
     // Tokens already issued may carry a permission that was just removed.
     const lostScope = client.scopes.some((scope) => !scopes.includes(scope));
     if (clientTypeChanged || lostScope) await invalidateClientAuthorizations(client._id);
@@ -235,7 +250,7 @@ export async function adminEndpoint(request: Request, path: string): Promise<Res
     const sessions = await collections.sessions.find(activeSessionFilter()).toArray();
     const target = sessions.find((session) => sessionReference(session._id) === reference);
     if (!target) throw new HttpError(404, "La sesión ya no existe.");
-    await collections.sessions.deleteOne({ _id: target._id });
+    await endIdentitySession(target);
     await logAudit(context.user.email, "session.revoked", target.email || reference);
     return empty();
   }
@@ -284,6 +299,7 @@ export async function adminEndpoint(request: Request, path: string): Promise<Res
         });
         await collections.applications.updateOne({ _id: application._id }, { $set: { clientRecordId: client._id } });
         application.clientRecordId = client._id;
+        void adoptSiteIcon(client);
         await logAudit(context.user.email, "client.created", client.clientName, request);
       } catch (error) {
         await collections.applications.updateOne({ _id: application._id }, { $set: { status: "PENDING", reviewedAt: null } });
@@ -298,8 +314,6 @@ export async function adminEndpoint(request: Request, path: string): Promise<Res
 }
 
 const optionalString = (value: unknown) => typeof value === "string" && value ? value : undefined;
-
-const LOGO_TYPE = "image/png";
 
 /**
  * Takes the picture an administrator chose and redraws it at a fixed size. Nothing of the original
@@ -322,12 +336,7 @@ async function readClientLogo(request: Request): Promise<{ bytes: Buffer; update
     throw new HttpError(400, "El logotipo debe medir como máximo 4096 × 4096 píxeles.");
   }
   try {
-    // Kept square and transparent, so it sits in the same tile as the letter it replaces.
-    const bytes = await image
-      .resize({ width: 256, height: 256, fit: "contain", withoutEnlargement: true, background: { r: 0, g: 0, b: 0, alpha: 0 } })
-      .png({ compressionLevel: 9 })
-      .toBuffer();
-    return { bytes, updatedAt: new Date() };
+    return { bytes: await drawLogo(image), updatedAt: new Date() };
   } catch { throw new HttpError(400, "No se pudo procesar el logotipo."); }
 }
 

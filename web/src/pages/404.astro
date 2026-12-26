@@ -1,0 +1,13 @@
+---
+import AuthLayout from "../layouts/AuthLayout.astro";
+
+export const prerender = true;
+---
+
+<AuthLayout title="Página no encontrada">
+  <div class="stack">
+    <h1>Esta página no existe</h1>
+    <p class="muted">Puede que el enlace esté incompleto.</p>
+    <p><a href="/">Ir a Karmancos ID</a></p>
+  </div>
+</AuthLayout>

@@ -31,9 +31,9 @@ El registro crea cuentas con `emailVerified: false`. No existe una ruta de enví
 
 Las cuentas administradoras deben configurar TOTP antes de entrar al panel. Los secretos TOTP se cifran con AES-256-GCM y la clave `KARMANCOS_MFA_ENCRYPTION_KEY_B64`. Se generan códigos de recuperación de un uso y solo se muestran al activar MFA. Los accesos, consumos de recuperación, cambios de perfil y acciones administrativas relevantes quedan en auditoría.
 
-Las sesiones autenticadas no caducan por inactividad. Los refresh tokens de clientes confidenciales se rotan al usarse y tampoco caducan por tiempo. Ambos se revocan al cerrar sesión o retirar el acceso. La cookie persistente se renueva al usar Karmancos ID. El servidor actualiza el último acceso en MongoDB como máximo cada cinco minutos para reducir escrituras repetidas. Las sesiones anónimas y los pasos de configuración/verificación MFA pendientes caducan a los 30 minutos. La persona puede revocar sesiones desde su cuenta.
+Las sesiones autenticadas no caducan por inactividad. Los tokens de acceso y los ID tokens duran una hora. Todos los clientes reciben refresh token y se rota al usarse: no caduca en los confidenciales y dura 90 días desde la última renovación en los públicos. Un token ya rotado se admite 60 segundos más, para pestañas simultáneas y respuestas perdidas; después se trata como robado y se revoca su familia. Todo se revoca al cerrar sesión o retirar el acceso. La cookie persistente se renueva al usar Karmancos ID. El servidor actualiza el último acceso en MongoDB como máximo cada cinco minutos para reducir escrituras repetidas. Las sesiones anónimas y los pasos de configuración/verificación MFA pendientes caducan a los 30 minutos. La persona puede revocar sesiones desde su cuenta.
 
-El cierre iniciado desde un cliente pide confirmación y protege el envío con CSRF. Al cerrar sesión, Karmancos ID revoca sus tokens OIDC y envía un Logout Token firmado a los clientes que registraron `backchannel_logout_uri`. Cada aplicación conectada debe validar ese token y cerrar su sesión local por `sub`; las aplicaciones sin ese endpoint no pueden recibir el cierre remoto. Los cambios sensibles de contraseña, perfil o acceso revocan sesiones y autorizaciones y notifican a esos clientes. Discovery anuncia Back-Channel Logout sin soporte de `sid`.
+El cierre iniciado desde un cliente pide confirmación y protege el envío con CSRF. Cada sesión tiene un identificador público (`sid`) que viaja en el ID token y se conserva al volver a identificarse en el mismo dispositivo. Al cerrar sesión, Karmancos ID revoca solo los tokens de esa sesión y envía un Logout Token firmado, con `sub` y `sid`, a los clientes usados desde ella que registraron `backchannel_logout_uri`. Las sesiones abiertas antes de existir `sid` cierran todas las aplicaciones de la persona, como antes. Cada aplicación debe validar ese token y cerrar la sesión con ese `sid`, o todas las de ese `sub` si no lo trae; las aplicaciones sin ese endpoint no pueden recibir el cierre remoto. Los cambios sensibles de contraseña, perfil o acceso revocan sesiones y autorizaciones y notifican a esos clientes sin `sid`.
 
 Si una persona pierde acceso, la administración verifica su identidad fuera del producto, inicia sesión con TOTP y le entrega un código de recuperación de un solo uso, limitado a 30 minutos. Karmancos ID solo guarda el hash del código; la administración nunca puede consultar contraseñas. También puede poner una nueva directamente (`POST /api/admin/users/:id/password`): no se aplican los requisitos del registro, se conservan la verificación en dos pasos y las llaves de acceso, y se anulan los códigos de recuperación pendientes. El restablecimiento revoca sesiones y autorizaciones anteriores.
 
@@ -53,13 +53,21 @@ Con el permiso `data`, una aplicación guarda valores JSON en la cuenta (`/api/v
 
 ## OAuth 2.0 / OpenID Connect
 
-El proveedor expone Authorization Code, PKCE S256, callbacks exactos, `state`, `nonce`, scopes y subjects pairwise. Los clientes públicos no usan secreto ni reciben refresh token. Los clientes confidenciales deben proteger el secreto en su servidor. El SDK comprueba firma y claims del ID token antes de devolver la identidad.
+El proveedor expone Authorization Code, PKCE S256, callbacks exactos, `state`, `nonce`, scopes y subjects pairwise. Los clientes públicos no usan secreto. Los confidenciales deben protegerlo en su servidor y pueden enviarlo por `client_secret_basic` o `client_secret_post`. El SDK comprueba firma y claims del ID token antes de devolver la identidad.
 
 Con el scope `profile`, los tokens OIDC y UserInfo incluyen `role: "ADMIN"` para cuentas administradoras; las demás cuentas no reciben ese claim. Karmancos ID exige MFA a las cuentas administradoras antes de autorizar el cliente. Los cambios de rol revocan el acceso OIDC y notifican a los clientes que registraron el cierre de sesión back-channel.
 
 Los identificadores `sub` no contienen el correo y dependen del HMAC estable. Mantén el issuer, las claves de firma y el HMAC al migrar; cualquier rotación debe planear la continuidad de identidades y tokens.
 
 Cada cliente declara qué permisos puede pedir. Editar sus direcciones no cambia los `sub`: el sector queda fijado al crearlo.
+
+## Iconos de las aplicaciones
+
+Al conectar una aplicación se copia el favicon de su página principal, o del dominio de retorno si no la declaró. Se guarda redibujado como PNG y no se actualiza solo: una administradora puede volver a copiarlo, subir otro o quitarlo. Al arrancar, el servidor completa las aplicaciones que no tienen. Las peticiones solo salen a direcciones públicas por HTTPS (`public-request.ts`).
+
+## Documentación para modelos
+
+`/llms.txt` y `/llms-full.txt` se generan desde `web/src/lib/ai-docs.ts`. Una prueba los compara con los permisos, el descubrimiento y el SDK.
 
 ## Operación
 

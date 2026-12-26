@@ -17,12 +17,20 @@ const button = `<div id="entrar"></div>
     clientId: "kmc_tu_identificador",
     redirectUri: "https://tu-sitio.com/auth/callback",
     scopes: ["profile", "email"],
+    storage: "local", // Conserva la sesión al recargar.
   });
 
   karmancos.renderButton(document.getElementById("entrar"), {
-    onSuccess: (session) => console.log("Hola,", session.user.name),
     onError: (error) => console.error(error.code),
   });
+
+  // Avisa al entrar, al salir y desde otras pestañas.
+  karmancos.onSessionChange(mostrar);
+  mostrar(await karmancos.restore());
+
+  function mostrar(session) {
+    if (session) console.log("Hola,", session.user.name);
+  }
 <\/script>`;
 const callback = `<!-- https://tu-sitio.com/auth/callback -->
 <script type="module">
@@ -43,6 +51,10 @@ await karmancos.data.set(session, "nivel", 12, { label: "Nivel", shared: true })
 // Leer lo tuyo y lo que otras aplicaciones comparten.
 const preferencias = await karmancos.data.get(session, "preferencias");
 const compartidos = await karmancos.data.shared(session, { key: "nivel" });`;
+const aiPrompt = `Integra «Continuar con Karmancos ID» en este proyecto.
+Antes de escribir código, lee ${issuer}/llms-full.txt y sigue sus reglas.
+Mi client_id es: kmc_…
+Mi dirección de retorno es: https://…`;
 const endpoints = [
   ["Descubrimiento", "/.well-known/openid-configuration"], ["Autorización", "/oauth2/authorize"], ["Token", "/oauth2/token"],
   ["Perfil", "/userinfo"], ["Claves públicas", "/oauth2/jwks"], ["Revocar un token", "/oauth2/revoke"], ["Cerrar sesión", "/connect/logout"], ["Datos", "/api/v1/data"],
@@ -53,7 +65,7 @@ const endpoints = [
   <div class="docs">
     <header class="docs-top">
       <a class="brand" href="/"><img src="/images/karmancos-id-mark.png" alt="" width="28" height="25" />Karmancos <span>ID</span></a>
-      <nav aria-label="Principal"><a href="#solicitar">Solicitar acceso</a><a href="/">Iniciar sesión</a></nav>
+      <nav aria-label="Principal"><a href="#ia">Guía para IA</a><a href="#solicitar">Solicitar acceso</a><a href="/">Iniciar sesión</a></nav>
     </header>
     <main>
       <section class="docs-hero">
@@ -64,6 +76,21 @@ const endpoints = [
       <section class="docs-section" aria-labelledby="boton">
         <div><h2 id="boton">El botón</h2><p>Abre una ventana pequeña. Si ya hay sesión, basta con un clic. Si el navegador la bloquea, continúa en la página completa.</p><p>La dirección de retorno recibe la respuesta y cierra la ventana. Si tu web envía <code>Cross-Origin-Opener-Policy</code>, usa <code>same-origin-allow-popups</code>.</p></div>
         <div class="stack"><pre tabindex="0"><code>{button}</code></pre><pre tabindex="0"><code>{callback}</code></pre></div>
+      </section>
+
+      <section class="docs-section" aria-labelledby="sesion">
+        <div><h2 id="sesion">Que la sesión no se cierre</h2><p>Los tokens duran una hora y el SDK los renueva solo. Que caduque un token no significa que la persona haya salido.</p></div>
+        <table class="docs-table"><tbody>
+          <tr><th scope="row">En el navegador</th><td>Usa <code>storage: "local"</code> y llama a <code>restore()</code> al cargar la página.</td></tr>
+          <tr><th scope="row">En tu servidor</th><td>Da a tu sesión su propia duración. No copies la de <code>expires_in</code>.</td></tr>
+          <tr><th scope="row">Al renovar</th><td>Cierra la sesión solo con <code>invalid_grant</code>. Los fallos de red se reintentan.</td></tr>
+          <tr><th scope="row">Al recibir un aviso</th><td>Si trae <code>sid</code>, cierra solo la sesión de ese dispositivo.</td></tr>
+        </tbody></table>
+      </section>
+
+      <section class="docs-section" id="ia" aria-labelledby="ia-title">
+        <div><h2 id="ia-title">Con un asistente de IA</h2><p>La <a href="/llms-full.txt">guía completa</a> está escrita para modelos: reglas, ejemplos, errores y comprobaciones. También hay un <a href="/llms.txt">resumen</a>.</p></div>
+        <pre tabindex="0"><code>{aiPrompt}</code></pre>
       </section>
 
       <section class="docs-section" aria-labelledby="datos">
