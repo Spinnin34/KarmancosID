@@ -1,4 +1,4 @@
-import { MongoClient, type Collection, type Db } from "mongodb";
+import { MongoClient, type Binary, type Collection, type Db } from "mongodb";
 import type { AccountDataEntry, IdentityPasskey, IdentitySession, IdentityUser, OAuthClient } from "./types";
 
 type IdentityDocument = {
@@ -131,4 +131,25 @@ function databaseFromUri(uri: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Mongo hands a stored image back as a Binary wrapper, a Buffer or a plain array depending on the
+ * driver and on whether the record travelled through a migration. This reads all of those the same way.
+ */
+export function binaryBuffer(value: Buffer | Uint8Array | Binary | null | undefined): Buffer | null {
+  if (!value) return null;
+  if (Buffer.isBuffer(value)) return value;
+  const wrapper = value as unknown as {
+    buffer?: Uint8Array | ArrayBuffer;
+    value?: Uint8Array | ((asRaw?: boolean) => Uint8Array | string);
+  };
+  if (typeof wrapper.value === "function") {
+    const raw = wrapper.value(true);
+    return typeof raw === "string" ? Buffer.from(raw, "binary") : Buffer.from(raw);
+  }
+  if (wrapper.value instanceof Uint8Array) return Buffer.from(wrapper.value.buffer, wrapper.value.byteOffset, wrapper.value.byteLength);
+  if (wrapper.buffer instanceof Uint8Array) return Buffer.from(wrapper.buffer.buffer, wrapper.buffer.byteOffset, wrapper.buffer.byteLength);
+  if (wrapper.buffer instanceof ArrayBuffer) return Buffer.from(wrapper.buffer);
+  return Buffer.from(value as Uint8Array);
 }

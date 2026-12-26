@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from "vue";
-import { ChevronRight, KeyRound, UserRoundPlus } from "@lucide/vue";
+import { ArrowRightLeft, ChevronRight, KeyRound, UserRoundPlus } from "@lucide/vue";
+import AppMark from "@/components/ui/AppMark.vue";
 import Avatar from "@/components/ui/Avatar.vue";
 import Button from "@/components/ui/Button.vue";
 import Input from "@/components/ui/Input.vue";
@@ -14,7 +15,7 @@ import { passkeyAutofillSupported, passkeysSupported, signInWithPasskey, wasDism
 import { isPreviewMode } from "@/lib/preview-mode";
 
 interface Context {
-  requested: boolean; name: string; domain: string; loginHint?: string;
+  requested: boolean; name: string; domain: string; logo: string | null; loginHint?: string;
   account?: { displayName: string; email: string; picture: string | null; next: string } | null;
 }
 
@@ -95,6 +96,11 @@ function switchCode() { useBackupCode.value = !useBackupCode.value; code.value =
 
 <template>
   <AuthFrame :title="title">
+    <template v-if="context?.requested && resumes" #mark>
+      <div class="link-pair" aria-hidden="true">
+        <span class="brand-tile"><img src="/images/karmancos-id-mark.png" alt="" /></span><ArrowRightLeft :size="18" /><AppMark :name="context.name" :logo="context.logo" />
+      </div>
+    </template>
     <template #lead>
       <template v-if="stage === 'code'">Abre tu aplicación de autenticación para terminar de entrar.</template>
       <template v-else-if="context?.requested && resumes">para continuar en <strong>{{ context.name }}</strong></template>

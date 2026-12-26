@@ -3,6 +3,12 @@ interface PreviewRequestInit {
   body?: BodyInit | Record<string, unknown> | null;
 }
 
+/** A made-up mark for the demo app, so the permission screen shows what a real logo looks like. */
+const demoLogo = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#2f5de0"/>'
+  + '<path d="M32 16 18 48h7l3-8h8l3 8h7L32 16Zm-2 18 2-6 2 6h-4Z" fill="#fff"/></svg>',
+)}`;
+
 export class PreviewApiError extends Error {
   constructor(message: string, public readonly status = 400, public readonly code = "") {
     super(message);
@@ -26,6 +32,7 @@ type PreviewClient = {
   privacyPolicyUrl: string;
   termsUrl: string;
   description: string;
+  logo: string | null;
   createdAt: string;
 };
 
@@ -76,6 +83,7 @@ let clients: PreviewClient[] = [
     secretAvailable: false,
     scopes: ["openid", "profile", "email"],
     disabled: false, homepageUrl: "", privacyPolicyUrl: "", termsUrl: "", description: "",
+    logo: demoLogo,
     createdAt: yesterday,
   },
   {
@@ -89,7 +97,7 @@ let clients: PreviewClient[] = [
     backchannelLogoutUri: "",
     secretAvailable: true,
     scopes: ["openid", "profile"],
-    disabled: false, homepageUrl: "", privacyPolicyUrl: "", termsUrl: "", description: "",
+    disabled: false, homepageUrl: "", privacyPolicyUrl: "", termsUrl: "", description: "", logo: null,
     createdAt: now,
   },
 ];
@@ -186,8 +194,8 @@ const accountActivity = [
 ];
 
 let connectedApps = [
-  { id: "connected-atlas", name: "Atlas Workspace", domain: "atlas.example.test", url: "https://atlas.example.test", connectedAt: yesterday, lastUsedAt: now as string | null, scopes: ["openid", "profile", "email", "data"], declined: ["phone"] },
-  { id: "connected-atelier", name: "Atelier Archive", domain: "atelier.example.test", url: "", connectedAt: now, lastUsedAt: null, scopes: ["openid"], declined: [] as string[] },
+  { id: "connected-atlas", name: "Atlas Workspace", domain: "atlas.example.test", url: "https://atlas.example.test", logo: demoLogo as string | null, connectedAt: yesterday, lastUsedAt: now as string | null, scopes: ["openid", "profile", "email", "data"], declined: ["phone"] },
+  { id: "connected-atelier", name: "Atelier Archive", domain: "atelier.example.test", url: "", logo: null, connectedAt: now, lastUsedAt: null, scopes: ["openid"], declined: [] as string[] },
 ];
 
 const activity = [
@@ -267,7 +275,7 @@ export async function handlePreviewRequest(path: string, init: PreviewRequestIni
 
   if (pathname === "/api/auth/continue" && method === "GET") {
     return {
-      requested: true, name: "Atlas Workspace", domain: "atlas.example.test",
+      requested: true, name: "Atlas Workspace", domain: "atlas.example.test", logo: demoLogo,
       account: state === "account" ? { displayName: demoUser.displayName, email: demoUser.email, picture: null, next: "/cuenta#home" } : null,
     };
   }
@@ -298,8 +306,8 @@ export async function handlePreviewRequest(path: string, init: PreviewRequestIni
   if (pathname === "/api/auth/logout" && method === "POST") return undefined;
 
   if (pathname === "/api/public/clients/demo-client" && method === "GET") {
-    if (state === "long") return { name: "Karmancos Workspace para equipos de investigación y proyectos", domain: "workspace.investigacion.equipos.example.test" };
-    return { name: "Atlas Workspace", domain: "atlas.example.test" };
+    if (state === "long") return { name: "Karmancos Workspace para equipos de investigación y proyectos", domain: "workspace.investigacion.equipos.example.test", logo: null };
+    return { name: "Atlas Workspace", domain: "atlas.example.test", logo: demoLogo };
   }
   if (pathname === "/api/public/applications" && method === "POST") {
     return { message: "Vista previa: la solicitud se ha simulado correctamente." };
@@ -381,7 +389,7 @@ export async function handlePreviewRequest(path: string, init: PreviewRequestIni
       backchannelLogoutUri: String(body.backchannelLogoutUri || ""),
       secretAvailable: clientType === "confidential",
       scopes: ["openid", "profile"],
-      disabled: false, homepageUrl: "", privacyPolicyUrl: "", termsUrl: "", description: "",
+      disabled: false, homepageUrl: "", privacyPolicyUrl: "", termsUrl: "", description: "", logo: null,
       createdAt: new Date().toISOString(),
     };
     clients = [...clients, created];
@@ -447,6 +455,13 @@ export async function handlePreviewRequest(path: string, init: PreviewRequestIni
     const id = decodeURIComponent(userProfileMatch[1]);
     users = users.map((user) => user.id === id ? { ...user, ...body } : user);
     return users.find((user) => user.id === id);
+  }
+  const adminLogoMatch = pathname.match(/^\/api\/admin\/clients\/([^/]+)\/logo$/);
+  if (adminLogoMatch && (method === "POST" || method === "DELETE")) {
+    const id = decodeURIComponent(adminLogoMatch[1]);
+    const logo = method === "POST" ? demoLogo : null;
+    clients = clients.map((client) => client.id === id ? { ...client, logo } : client);
+    return { logo };
   }
   if (pathname === "/api/admin/sessions" && method === "GET") return previewSessions();
   const adminSessionMatch = pathname.match(/^\/api\/admin\/sessions\/([^/]+)$/);

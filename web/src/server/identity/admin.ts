@@ -1,8 +1,9 @@
 import { getStore } from "./storage";
 import { adminRecoveryEndpoint } from "./account-recovery";
-import { createClient, invalidateClientAuthorizations, newClientSecret, readClientSecret, removeGrantsForClient } from "./client-repository";
+import sharp, { type Metadata, type Sharp } from "sharp";
+import { clientLogoUrl, createClient, invalidateClientAuthorizations, newClientSecret, readClientSecret, removeGrantsForClient } from "./client-repository";
 import { subjectSector } from "./continuity";
-import { empty, json, readJson, requireString } from "./http";
+import { empty, json, readFormData, readJson, requireString } from "./http";
 import { revokeIdentityAccess } from "./logout";
 import { describeDevice, logAudit } from "./operations";
 import { hashPassword } from "./password";
@@ -33,7 +34,7 @@ export async function adminEndpoint(request: Request, path: string): Promise<Res
   }
 
   if (method === "GET" && path === "/api/admin/clients") {
-    const clients = await collections.clients.find().sort({ clientIdIssuedAt: -1 }).toArray();
+    const clients = await collections.clients.find({}, { projection: { logo: 0 } }).sort({ clientIdIssuedAt: -1 }).toArray();
     return json(clients.map(clientView));
   }
 
@@ -67,6 +68,22 @@ export async function adminEndpoint(request: Request, path: string): Promise<Res
       await logAudit(context.user.email, "client.secret_viewed", client.clientName);
     }
     return json({ secret });
+  }
+
+  const logoMatch = path.match(/^\/api\/admin\/clients\/([^/]+)\/logo$/);
+  if ((method === "POST" || method === "DELETE") && logoMatch) {
+    requireCsrf(request, context);
+    const client = await collections.clients.findOne({ _id: decodeURIComponent(logoMatch[1]) });
+    if (!client) throw new HttpError(404, "No se encontró ese sitio.");
+    if (method === "DELETE") {
+      await collections.clients.updateOne({ _id: client._id }, { $unset: { logo: "", logoContentType: "", logoUpdatedAt: "" } });
+      if (client.logoContentType) await logAudit(context.user.email, "client.logo_removed", client.clientName, request);
+      return json({ message: "Logotipo eliminado.", logo: null });
+    }
+    const { bytes, updatedAt } = await readClientLogo(request);
+    await collections.clients.updateOne({ _id: client._id }, { $set: { logo: bytes, logoContentType: LOGO_TYPE, logoUpdatedAt: updatedAt } });
+    await logAudit(context.user.email, "client.logo_changed", client.clientName, request);
+    return json({ message: "Logotipo actualizado.", logo: clientLogoUrl({ ...client, logoContentType: LOGO_TYPE, logoUpdatedAt: updatedAt }) });
   }
 
   const editClient = path.match(/^\/api\/admin\/clients\/([^/]+)$/);
@@ -282,6 +299,38 @@ export async function adminEndpoint(request: Request, path: string): Promise<Res
 
 const optionalString = (value: unknown) => typeof value === "string" && value ? value : undefined;
 
+const LOGO_TYPE = "image/png";
+
+/**
+ * Takes the picture an administrator chose and redraws it at a fixed size. Nothing of the original
+ * file survives: the stored bytes are what sharp produced, so a crafted upload cannot be served back.
+ */
+async function readClientLogo(request: Request): Promise<{ bytes: Buffer; updatedAt: Date }> {
+  const form = await readFormData(request, 1024 * 1024 + 64 * 1024);
+  const file = form.get("file");
+  if (!(file instanceof File) || file.size < 1) throw new HttpError(400, "Elige una imagen para el logotipo.");
+  if (file.size > 1024 * 1024) throw new HttpError(413, "El logotipo no puede superar 1 MB.");
+  let image: Sharp;
+  try { image = sharp(Buffer.from(await file.arrayBuffer()), { failOn: "error", limitInputPixels: 12_000_000 }); }
+  catch { throw new HttpError(400, "Usa una imagen PNG, JPG o WebP válida."); }
+  let metadata: Metadata;
+  try { metadata = await image.metadata(); } catch { throw new HttpError(400, "Usa una imagen PNG, JPG o WebP válida."); }
+  if (metadata.format !== "png" && metadata.format !== "jpeg" && metadata.format !== "webp") {
+    throw new HttpError(400, "Solo se admiten imágenes PNG, JPG o WebP.");
+  }
+  if (!metadata.width || !metadata.height || metadata.width > 4096 || metadata.height > 4096) {
+    throw new HttpError(400, "El logotipo debe medir como máximo 4096 × 4096 píxeles.");
+  }
+  try {
+    // Kept square and transparent, so it sits in the same tile as the letter it replaces.
+    const bytes = await image
+      .resize({ width: 256, height: 256, fit: "contain", withoutEnlargement: true, background: { r: 0, g: 0, b: 0, alpha: 0 } })
+      .png({ compressionLevel: 9 })
+      .toBuffer();
+    return { bytes, updatedAt: new Date() };
+  } catch { throw new HttpError(400, "No se pudo procesar el logotipo."); }
+}
+
 function clientSettings(input: Record<string, unknown>) {
   const description = typeof input.description === "string" ? input.description.trim() : "";
   if (description.length > 200) throw new HttpError(400, "La descripción debe tener 200 caracteres o menos.");
@@ -317,6 +366,7 @@ function clientView(client: OAuthClient) {
     privacyPolicyUrl: client.privacyPolicyUrl ?? "",
     termsUrl: client.termsUrl ?? "",
     description: client.description ?? "",
+    logo: clientLogoUrl(client),
     createdAt: client.clientIdIssuedAt,
   };
 }

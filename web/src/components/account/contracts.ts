@@ -11,6 +11,6 @@ export interface SecuritySummary {
   alerts: { id: string; device: string; occurredAt: string }[];
 }
 export interface ConnectedApp {
-  id: string; name: string; domain: string; url: string; connectedAt: string | null; lastUsedAt: string | null; scopes: string[]; declined: string[];
+  id: string; name: string; domain: string; url: string; logo: string | null; connectedAt: string | null; lastUsedAt: string | null; scopes: string[]; declined: string[];
 }
 export interface AccountEvent { id: string; action: string; subject: string; device: string; newDevice: boolean; occurredAt: string }

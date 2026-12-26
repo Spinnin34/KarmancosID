@@ -10,6 +10,7 @@ La aplicación de producción se ejecuta en Pterodactyl con Bun. MongoDB es el �
 - OAuth 2.0 / OpenID Connect Authorization Code con PKCE S256.
 - Ventana de inicio de sesión: un botón «Continuar con Karmancos» que abre una página pequeña, con selector de cuenta.
 - Llaves de acceso (huella, cara o PIN del dispositivo) para entrar sin contraseña.
+- Logotipo propio de cada aplicación en el acceso y en la pantalla de permiso. Se guarda en Karmancos ID, no se pide al sitio de la aplicación.
 - Datos en la cuenta: las aplicaciones guardan información que otras pueden consultar si se comparte y la persona lo permite.
 - Verificación en dos pasos opcional para todas las cuentas.
 - MFA TOTP obligatoria para administradores, con códigos de recuperación de un solo uso.

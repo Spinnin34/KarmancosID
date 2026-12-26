@@ -7,6 +7,7 @@ import ResourceState from "@/components/shell/ResourceState.vue";
 import type { Account, ConnectedApp } from "./contracts";
 import { askToConfirm, notify } from "@/lib/feedback";
 import { formatDate, formatRelative } from "@/lib/format";
+import AppMark from "@/components/ui/AppMark.vue";
 import { identityApi } from "@/lib/identity-api";
 import { useAction, useResource } from "@/lib/resource";
 import { scopeInfo, scopeTitle } from "@/lib/scopes";
@@ -52,7 +53,7 @@ async function disconnect(app: ConnectedApp) {
     <section class="sheet" aria-label="Aplicaciones conectadas">
       <div v-if="data && data.length > 5" class="toolbar toolbar--top"><Input id="app-search" v-model="query" label="Buscar aplicación" type="search" /></div>
       <TransitionGroup name="row"><div v-for="app in visible" :key="app.id" class="row row--stack">
-        <span class="monogram" aria-hidden="true">{{ app.name.charAt(0) }}</span>
+        <AppMark :name="app.name" :logo="app.logo" aria-hidden="true" />
         <div class="row-main">
           <strong>{{ app.name }}</strong>
           <small>{{ [app.domain, used(app)].filter(Boolean).join(", ") }}</small>

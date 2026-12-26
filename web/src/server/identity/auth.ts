@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { clientLogoUrl } from "./client-repository";
 import { getStore } from "./storage";
 import { addSessionCookies, clearAuthCookies, loadSession, needsSecondFactor, requireAuthenticated, requireCsrf } from "./session";
 import { completeSignIn, destinationFor, keepAuthorization } from "./sign-in";
@@ -38,7 +39,7 @@ export async function authEndpoint(request: Request, path: string): Promise<Resp
     const user = context?.user;
     const complete = Boolean(user && (!needsSecondFactor(user) || context?.session.mfaVerifiedAt));
     return json({
-      requested: Boolean(client), name: client?.clientName ?? "", domain,
+      requested: Boolean(client), name: client?.clientName ?? "", domain, logo: client ? clientLogoUrl(client) : null,
       display: pending?.display ?? "page", loginHint: pending?.loginHint ?? "",
       // Offered as "continue as…" unless the app insisted on a fresh sign-in.
       account: user && context && complete && !pending?.forceLogin ? {

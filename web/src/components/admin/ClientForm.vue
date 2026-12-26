@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, reactive } from "vue";
+import { computed, reactive, ref, useTemplateRef } from "vue";
+import { Trash2, Upload } from "@lucide/vue";
+import AppMark from "@/components/ui/AppMark.vue";
 import Button from "@/components/ui/Button.vue";
 import Input from "@/components/ui/Input.vue";
 import Select from "@/components/ui/Select.vue";
@@ -12,7 +14,7 @@ import { identityApi } from "@/lib/identity-api";
 import { useAction } from "@/lib/resource";
 
 const props = defineProps<{ client?: AdminClient }>();
-const emit = defineEmits<{ saved: [created: { id: string; clientSecret: string | null } | null] }>();
+const emit = defineEmits<{ saved: [created: { id: string; clientSecret: string | null } | null]; logo: [] }>();
 const { busy, run } = useAction();
 const current = props.client;
 const form = reactive({
@@ -25,6 +27,29 @@ const scopes = reactive({ value: (current?.scopes ?? ["profile", "email"]).filte
 // Compared with the saved version, which changes when this form is saved.
 const typeChanged = computed(() => props.client && form.clientType !== props.client.clientType);
 const types = [{ label: "Servidor, con secreto", value: "confidential" }, { label: "Navegador o móvil, sin secreto", value: "public" }];
+
+// The logo belongs to a client that already exists, so it is uploaded on its own rather than with the form.
+const logo = ref(current?.logo ?? null);
+const picker = useTemplateRef<HTMLInputElement>("picker");
+const changeLogo = (event: Event) => run("logo", async () => {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file || !current) return;
+  const body = new FormData();
+  body.set("file", file, file.name);
+  const result = await identityApi<{ logo: string | null }>(`/api/admin/clients/${encodeURIComponent(current.id)}/logo`, { method: "POST", body });
+  logo.value = result.logo;
+  emit("logo");
+  notify("Logotipo actualizado");
+});
+const removeLogo = () => run("logo", async () => {
+  if (!current) return;
+  await identityApi(`/api/admin/clients/${encodeURIComponent(current.id)}/logo`, { method: "DELETE" });
+  logo.value = null;
+  emit("logo");
+  notify("Logotipo eliminado");
+});
 
 const submit = () => run("save", async () => {
   const body = {
@@ -51,6 +76,16 @@ const submit = () => run("save", async () => {
     <Textarea id="client-origins" v-model="form.allowedOrigins" class="span" label="Orígenes web (opcional)" placeholder="https://tu-sitio.com" hint="Solo si usa el SDK del navegador. Uno por línea." :rows="2" />
     <ScopePicker v-model="scopes.value" legend="Qué puede pedir" />
     <div class="form-section"><h3>Lo que ve la gente</h3><p>Aparece al pedir permiso.</p></div>
+    <div v-if="current" class="span photo">
+      <AppMark :name="form.name || current.name" :logo="logo" />
+      <div class="photo-actions">
+        <Button variant="outline" color="secondary" :prefix-icon="Upload" :loading="busy === 'logo'" @click="picker?.click()">{{ logo ? "Cambiar logotipo" : "Subir logotipo" }}</Button>
+        <Button v-if="logo" variant="outline" color="secondary" :prefix-icon="Trash2" :disabled="Boolean(busy)" @click="removeLogo">Quitar</Button>
+        <input ref="picker" class="sr-only" type="file" accept="image/png,image/jpeg,image/webp" tabindex="-1" aria-label="Elegir logotipo" @change="changeLogo" />
+      </div>
+      <p class="small muted">PNG, JPG o WebP, hasta 1 MB. Lo guardamos aquí: la aplicación no puede cambiarlo después.</p>
+    </div>
+    <p v-else class="notice span">Podrás subir el logotipo en cuanto crees la aplicación.</p>
     <Input id="client-description" v-model="form.description" class="span" label="Descripción (opcional)" maxlength="200" />
     <Input id="client-homepage" v-model="form.homepageUrl" label="Página principal (opcional)" placeholder="https://" inputmode="url" />
     <Input id="client-privacy" v-model="form.privacyPolicyUrl" label="Política de privacidad (opcional)" placeholder="https://" inputmode="url" />

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { ArrowRightLeft } from "@lucide/vue";
+import AppMark from "@/components/ui/AppMark.vue";
 import Avatar from "@/components/ui/Avatar.vue";
 import Button from "@/components/ui/Button.vue";
 import Spinner from "@/components/ui/Spinner.vue";
@@ -10,7 +11,7 @@ import { getIdentityCsrfToken, identityApi } from "@/lib/identity-api";
 import { isPreviewMode } from "@/lib/preview-mode";
 import { scopeInfo } from "@/lib/scopes";
 
-interface Client { name: string; domain: string; description?: string; privacyPolicyUrl?: string; termsUrl?: string }
+interface Client { name: string; domain: string; logo: string | null; description?: string; privacyPolicyUrl?: string; termsUrl?: string }
 interface Person { displayName: string; email: string; picture: string | null }
 
 const clientId = ref("");
@@ -69,7 +70,7 @@ function submit(event: Event, decision: "allow" | "deny") {
   <AuthFrame :title="title">
     <template v-if="client" #mark>
       <div class="link-pair" aria-hidden="true">
-        <span class="brand-tile"><img src="/images/karmancos-id-mark.png" alt="" /></span><ArrowRightLeft :size="18" /><span class="monogram">{{ client.name.charAt(0) }}</span>
+        <span class="brand-tile"><img src="/images/karmancos-id-mark.png" alt="" /></span><ArrowRightLeft :size="18" /><AppMark :name="client.name" :logo="client.logo" />
       </div>
     </template>
     <template v-if="client" #lead>{{ client.domain }}<template v-if="client.description"><br />{{ client.description }}</template></template>

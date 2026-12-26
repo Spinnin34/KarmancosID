@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { decryptClientSecret, encryptClientSecret } from "./client-secret";
 import { preserved, reference, subjectSector } from "./continuity";
-import { getStore } from "./storage";
+import { binaryBuffer, getStore } from "./storage";
 import { normalizeEmail, randomToken, sha256 } from "./security";
 import type { OAuthClient } from "./types";
 
@@ -92,3 +92,12 @@ export async function createClient(input: ClientInput): Promise<{ client: OAuthC
 export async function compareClientSecret(client: OAuthClient, supplied: string) {
   return Boolean(client.clientSecret && await bcrypt.compare(supplied, client.clientSecret));
 }
+
+/** Served from this site, never from the app's own servers: opening a consent screen tells the app nothing. */
+export function clientLogoUrl(client: Pick<OAuthClient, "clientId" | "logoContentType" | "logoUpdatedAt">): string | null {
+  if (!client.logoContentType || !client.logoUpdatedAt) return null;
+  const version = new Date(client.logoUpdatedAt).getTime();
+  return `/api/public/clients/${encodeURIComponent(client.clientId)}/logo?v=${version}`;
+}
+
+export const rawClientLogo = (client: OAuthClient): Buffer | null => binaryBuffer(client.logo);

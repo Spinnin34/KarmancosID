@@ -5,6 +5,7 @@ import Button from "@/components/ui/Button.vue";
 import Input from "@/components/ui/Input.vue";
 import Modal from "@/components/ui/Modal.vue";
 import ResourceState from "@/components/shell/ResourceState.vue";
+import AppMark from "@/components/ui/AppMark.vue";
 import SecretValue from "@/components/shell/SecretValue.vue";
 import ClientForm from "./ClientForm.vue";
 import type { AdminClient, Overview } from "./contracts";
@@ -69,7 +70,7 @@ async function remove(client: AdminClient) {
     <section class="sheet" aria-label="Aplicaciones registradas">
       <div v-if="data?.length" class="toolbar toolbar--top"><Input id="client-search" v-model="query" label="Buscar" placeholder="Nombre, identificador o dominio" /></div>
       <TransitionGroup name="row"><button v-for="client in visible" :key="client.id" type="button" class="row row-link" @click="open(client.id)">
-        <span class="monogram" aria-hidden="true">{{ client.name.charAt(0) }}</span>
+        <AppMark :name="client.name" :logo="client.logo" aria-hidden="true" />
         <span class="row-main"><strong>{{ client.name }}</strong><small>{{ host(client) }}</small></span>
         <span v-if="client.disabled" class="tag tag--warn">En pausa</span>
         <span v-if="client.clientType === 'confidential' && !client.secretAvailable" class="tag tag--warn">Sin secreto guardado</span>
@@ -94,7 +95,7 @@ async function remove(client: AdminClient) {
           </dd>
         </div>
       </dl>
-      <ClientForm :key="selected.id" :client="selected" @saved="saved" />
+      <ClientForm :key="selected.id" :client="selected" @saved="saved" @logo="reload" />
       <div class="form-section photo-actions">
         <Button variant="outline" color="secondary" :loading="busy === 'status'" @click="toggle(selected)">{{ selected.disabled ? "Reactivar" : "Poner en pausa" }}</Button>
         <Button variant="outline" color="secondary" class="danger" :loading="busy === 'delete'" @click="remove(selected)">Eliminar aplicación</Button>

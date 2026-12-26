@@ -140,6 +140,10 @@ export interface OAuthClient {
   privacyPolicyUrl?: string;
   termsUrl?: string;
   description?: string;
+  /** The app's mark, held here rather than fetched from the app: a reviewed logo cannot be swapped later. */
+  logo?: Buffer | Uint8Array | Binary | null;
+  logoContentType?: string | null;
+  logoUpdatedAt?: Date | string | null;
   /** Account that requested the integration and can manage its credentials. */
   ownerId?: string;
 }

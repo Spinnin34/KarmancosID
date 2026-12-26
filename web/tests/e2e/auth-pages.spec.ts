@@ -178,6 +178,25 @@ test("an administrator must finish two-step verification before the console open
   await page.getByRole("button", { name: "Crear aplicación" }).click();
   const dialog = page.getByRole("dialog", { name: "Tienda" });
   await expect(dialog.getByText(/^kmc_/)).toBeVisible();
+
+  // The logo is stored here, not fetched from the app, so it comes back from this site as a square PNG.
+  const wide = await sharp(randomBytes(600 * 200 * 3), { raw: { width: 600, height: 200, channels: 3 } }).png().toBuffer();
+  await dialog.getByLabel("Elegir logotipo").setInputFiles({ name: "marca.png", mimeType: "image/png", buffer: wide });
+  const mark = dialog.locator(".photo .monogram img");
+  await expect(mark).toBeVisible();
+  const source = (await mark.getAttribute("src"))!;
+  expect(source).toMatch(/^\/api\/public\/clients\/[^/]+\/logo\?v=\d+$/);
+  const served = await page.request.get(source);
+  expect(served.status()).toBe(200);
+  expect(served.headers()["content-type"]).toBe("image/png");
+  const stored = await sharp(await served.body()).metadata();
+  expect([stored.width, stored.height]).toEqual([256, 256]);
+  // The listing leaves the bytes in the database and still points at them.
+  const listed: { name: string; logo: string | null }[] = await (await page.request.get("/api/admin/clients")).json();
+  expect(listed.find((entry) => entry.name === "Tienda")?.logo).toBe(source);
+
+  await dialog.getByRole("button", { name: "Quitar" }).click();
+  await expect(dialog.locator(".photo .monogram img")).toBeHidden();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
 

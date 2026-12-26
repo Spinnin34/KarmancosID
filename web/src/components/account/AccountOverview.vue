@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import { ArrowUpRight, Check, ChevronRight, MonitorSmartphone, Plus } from "@lucide/vue";
 import Avatar from "@/components/ui/Avatar.vue";
+import AppMark from "@/components/ui/AppMark.vue";
 import Button from "@/components/ui/Button.vue";
 import ResourceState from "@/components/shell/ResourceState.vue";
 import type { Account, AccountEvent, ConnectedApp, SecuritySummary } from "./contracts";
@@ -99,7 +100,7 @@ async function reject(alert: SecuritySummary["alerts"][number]) {
             <ul v-if="data.apps.length" class="launcher">
               <li v-for="app in data.apps.slice(0, 6)" :key="app.id">
                 <component :is="app.url ? 'a' : 'div'" v-bind="app.url ? { href: app.url, target: '_blank', rel: 'noopener noreferrer' } : {}">
-                  <span class="monogram" aria-hidden="true">{{ app.name.charAt(0) }}</span><span>{{ app.name }}</span><ArrowUpRight v-if="app.url" :size="16" aria-label="Se abre en otra pestaña" />
+                  <AppMark :name="app.name" :logo="app.logo" aria-hidden="true" /><span>{{ app.name }}</span><ArrowUpRight v-if="app.url" :size="16" aria-label="Se abre en otra pestaña" />
                 </component>
               </li>
             </ul>

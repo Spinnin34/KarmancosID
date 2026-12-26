@@ -2,7 +2,7 @@ import sharp, { type Metadata, type Sharp } from "sharp";
 import { getStore } from "./storage";
 import { parseAccountDetails } from "./account-details";
 import { activeSessionFilter, addSessionCookies, clearAuthCookies, loadSession, requireAuthenticated, requireCsrf, requireRecentAuthentication } from "./session";
-import { newClientSecret, readClientSecret, removeGrantForClientAndPrincipal } from "./client-repository";
+import { clientLogoUrl, newClientSecret, readClientSecret, removeGrantForClientAndPrincipal } from "./client-repository";
 import { entryValue } from "./data-api";
 import { notifyClientOfUserLogout, revokeIdentityAccess } from "./logout";
 import { consumeRateLimit, describeDevice, logAudit } from "./operations";
@@ -163,7 +163,7 @@ export async function accountEndpoint(request: Request, path: string): Promise<R
     return json(docs.flatMap((doc) => {
       const client = byId.get(String(doc.registeredClientId));
       return client ? [{
-        id: client._id, name: client.clientName, homepageUrl: client.homepageUrl ?? "", connectedAt: doc.createdAt ?? null,
+        id: client._id, name: client.clientName, homepageUrl: client.homepageUrl ?? "", logo: clientLogoUrl(client), connectedAt: doc.createdAt ?? null,
         domain: hostname(client.redirectUris?.[0]), url: appAddress(client), lastUsedAt: doc.lastUsedAt ?? null,
         scopes: grantedScopes(doc), declined: (doc.declined ?? []).filter((scope) => client.scopes.includes(scope)),
       }] : [];

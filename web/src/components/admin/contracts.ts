@@ -5,7 +5,7 @@ export interface AdminUser {
 export interface AdminClient {
   id: string; clientId: string; name: string; clientType: "public" | "confidential"; redirectUris: string[]; allowedOrigins: string[];
   postLogoutRedirectUris: string[]; backchannelLogoutUri: string; scopes: string[]; secretAvailable: boolean; disabled: boolean;
-  homepageUrl: string; privacyPolicyUrl: string; termsUrl: string; description: string; createdAt: string;
+  homepageUrl: string; privacyPolicyUrl: string; termsUrl: string; description: string; logo: string | null; createdAt: string;
 }
 export interface AdminApplication {
   id: string; name: string; contactEmail: string; description: string; clientType: "public" | "confidential"; redirectUris: string[];
