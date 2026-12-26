@@ -35,6 +35,8 @@ const labels: Record<string, string> = {
   "client.deleted": "Sitio eliminado",
   "client.paused": "Sitio en pausa",
   "client.resumed": "Sitio reactivado",
+  "client.logo_changed": "Logotipo de un sitio cambiado",
+  "client.logo_removed": "Logotipo de un sitio eliminado",
   "client.secret_rotated": "Secreto renovado",
   "client.secret_viewed": "Secreto consultado",
   "client.backchannel_logout_updated": "Aviso de cierre de sesión actualizado",
