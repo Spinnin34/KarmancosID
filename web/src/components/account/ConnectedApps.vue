@@ -51,7 +51,7 @@ async function disconnect(app: ConnectedApp) {
   <ResourceState :ready="Boolean(data)" :error="error" @retry="reload">
     <section class="sheet" aria-label="Aplicaciones conectadas">
       <div v-if="data && data.length > 5" class="toolbar toolbar--top"><Input id="app-search" v-model="query" label="Buscar aplicación" type="search" /></div>
-      <div v-for="app in visible" :key="app.id" class="row row--stack">
+      <TransitionGroup name="row"><div v-for="app in visible" :key="app.id" class="row row--stack">
         <span class="monogram" aria-hidden="true">{{ app.name.charAt(0) }}</span>
         <div class="row-main">
           <strong>{{ app.name }}</strong>
@@ -76,7 +76,7 @@ async function disconnect(app: ConnectedApp) {
             <Button v-if="asked(app).length" type="submit" :disabled="unchanged(app)" :loading="busy === app.id">Guardar permisos</Button>
           </div>
         </form>
-      </div>
+      </div></TransitionGroup>
       <div v-if="data && !data.length" class="empty"><strong>No hay aplicaciones conectadas</strong><p>Aparecerán aquí cuando entres en un servicio con tu cuenta Karmancos.</p></div>
       <div v-else-if="!visible.length" class="empty"><p>Ninguna aplicación se llama así.</p></div>
     </section>

@@ -11,6 +11,7 @@ const labels: Record<string, string> = {
   "account.picture_removed": "Foto eliminada",
   "account.password_changed": "Contraseña cambiada",
   "account.password_reset_admin_assisted": "Contraseña restablecida con un código",
+  "account.password_set_by_admin": "Contraseña cambiada por administración",
   "account.recovery_code_issued": "Código de recuperación emitido",
   "account.mfa_enabled": "Verificación en dos pasos activada",
   "account.mfa_disabled": "Verificación en dos pasos desactivada",

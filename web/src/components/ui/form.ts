@@ -179,14 +179,14 @@ export function getAnchoredPopupPosition(
   fallbackHeight = 256,
 ): AnchoredPopupPosition {
   const triggerRect = trigger.getBoundingClientRect();
-  const popupRect = popup.getBoundingClientRect();
   const viewportPadding = 8;
   const gap = 8;
   const width = Math.min(
     triggerRect.width,
     window.innerWidth - viewportPadding * 2,
   );
-  const height = popupRect.height || fallbackHeight;
+  // The laid-out height, because the popup is measured while its entrance still scales it.
+  const height = popup.offsetHeight || fallbackHeight;
   const maxLeft = Math.max(
     viewportPadding,
     window.innerWidth - width - viewportPadding,

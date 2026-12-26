@@ -30,10 +30,10 @@ const close = (session: Session) => run(session.reference, async () => {
   <ResourceState :ready="Boolean(data)" :error="error" @retry="reload">
     <section class="sheet" aria-label="Sesiones abiertas">
       <div class="toolbar toolbar--top"><Input id="session-search" v-model="query" label="Buscar" placeholder="Correo o dispositivo" /></div>
-      <div v-for="session in visible" :key="session.reference" class="row">
+      <TransitionGroup name="row"><div v-for="session in visible" :key="session.reference" class="row">
         <div class="row-main"><strong>{{ session.email || "Cuenta eliminada" }}</strong><small>{{ session.device || "Dispositivo desconocido" }}. Activa {{ formatRelative(session.lastAccessedAt) }}, abierta el {{ formatDateTime(session.createdAt) }}.</small></div>
         <Button variant="outline" color="secondary" :loading="busy === session.reference" @click="close(session)">Cerrar sesión</Button>
-      </div>
+      </div></TransitionGroup>
       <div v-if="!visible.length" class="empty"><p>{{ query ? "Ninguna sesión coincide con la búsqueda." : "No hay sesiones abiertas." }}</p></div>
     </section>
   </ResourceState>

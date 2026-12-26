@@ -35,7 +35,7 @@ Las sesiones autenticadas no caducan por inactividad. Los refresh tokens de clie
 
 El cierre iniciado desde un cliente pide confirmación y protege el envío con CSRF. Al cerrar sesión, Karmancos ID revoca sus tokens OIDC y envía un Logout Token firmado a los clientes que registraron `backchannel_logout_uri`. Cada aplicación conectada debe validar ese token y cerrar su sesión local por `sub`; las aplicaciones sin ese endpoint no pueden recibir el cierre remoto. Los cambios sensibles de contraseña, perfil o acceso revocan sesiones y autorizaciones y notifican a esos clientes. Discovery anuncia Back-Channel Logout sin soporte de `sid`.
 
-Si una persona pierde acceso, la administración verifica su identidad fuera del producto, inicia sesión con TOTP y le entrega un código de recuperación de un solo uso, limitado a 30 minutos. Karmancos ID solo guarda el hash del código; la administración nunca consulta ni establece contraseñas. El restablecimiento revoca sesiones y autorizaciones anteriores.
+Si una persona pierde acceso, la administración verifica su identidad fuera del producto, inicia sesión con TOTP y le entrega un código de recuperación de un solo uso, limitado a 30 minutos. Karmancos ID solo guarda el hash del código; la administración nunca puede consultar contraseñas. También puede poner una nueva directamente (`POST /api/admin/users/:id/password`): no se aplican los requisitos del registro, se conservan la verificación en dos pasos y las llaves de acceso, y se anulan los códigos de recuperación pendientes. El restablecimiento revoca sesiones y autorizaciones anteriores.
 
 ## Llaves de acceso y sesiones
 

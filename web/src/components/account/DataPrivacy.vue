@@ -52,7 +52,7 @@ const deleteAccount = () => run("delete", async () => {
   <ResourceState :ready="Boolean(data)" :error="error" @retry="reload">
     <div class="stack">
       <section class="sheet" aria-label="Datos guardados por aplicaciones">
-        <div v-for="entry in data" :key="entry.id" class="row row--stack">
+        <TransitionGroup name="row"><div v-for="entry in data ?? []" :key="entry.id" class="row row--stack">
           <Database class="row-icon" :size="20" aria-hidden="true" />
           <div class="row-main"><strong>{{ entry.label || entry.key }}</strong><small>{{ entry.app }}, {{ size(entry.bytes) }}, {{ formatRelative(entry.updatedAt) }}</small><small>{{ access(entry) }}</small></div>
           <div class="row-actions">
@@ -61,7 +61,7 @@ const deleteAccount = () => run("delete", async () => {
             <button class="icon-button" type="button" :aria-label="`Borrar ${entry.label || entry.key}`" :disabled="Boolean(busy)" @click="remove(entry)"><Trash2 :size="17" aria-hidden="true" /></button>
           </div>
           <div v-if="open === entry.id" class="row-detail"><pre class="data-value" tabindex="0">{{ printed(entry.value) }}</pre></div>
-        </div>
+        </div></TransitionGroup>
         <div v-if="data && !data.length" class="empty"><strong>Ninguna aplicación ha guardado datos</strong><p>Si un servicio guarda algo en tu cuenta, podrás verlo, dejar de compartirlo o borrarlo aquí.</p></div>
       </section>
 

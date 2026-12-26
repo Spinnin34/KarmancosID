@@ -7,12 +7,21 @@ export function useResource<T>(loader: () => Promise<T>) {
   const data = shallowRef<T | null>(null);
   const error = ref("");
   const loading = ref(true);
+  let latest = 0;
   async function reload() {
+    const request = ++latest;
     loading.value = true;
     error.value = "";
-    try { data.value = await loader(); }
-    catch (cause) { error.value = errorText(cause, "No se pudo cargar esta sección."); }
-    finally { loading.value = false; }
+    try {
+      const value = await loader();
+      // A slow answer to an earlier search must not replace the one on screen.
+      if (request === latest) data.value = value;
+    } catch (cause) {
+      if (request !== latest) return;
+      error.value = errorText(cause, "No se pudo cargar esta sección.");
+      // With something already on screen the error has no place of its own.
+      if (data.value !== null) notify(error.value, "destructive");
+    } finally { if (request === latest) loading.value = false; }
   }
   onMounted(reload);
   return { data, error, loading, reload };

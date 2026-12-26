@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import { Copy } from "@lucide/vue";
+import { Check, Copy } from "@lucide/vue";
 import Button from "@/components/ui/Button.vue";
 import { notify } from "@/lib/feedback";
 
@@ -13,5 +13,5 @@ async function copy() {
 </script>
 
 <template>
-  <div class="secret"><code>{{ value }}</code><Button variant="outline" color="secondary" :prefix-icon="Copy" :aria-label="`Copiar ${label}`" @click="copy">{{ copied ? "Copiado" : "Copiar" }}</Button></div>
+  <div class="secret"><code>{{ value }}</code><Button variant="outline" color="secondary" :prefix-icon="copied ? Check : Copy" :aria-label="`Copiar ${label}`" @click="copy">{{ copied ? "Copiado" : "Copiar" }}</Button></div>
 </template>

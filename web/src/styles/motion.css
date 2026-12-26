@@ -1,0 +1,138 @@
+/*
+ * Movement for the whole site, in one place. Things arrive from where they belong, leave faster than they came, and
+ * nothing waits for an animation to be usable. Anyone who asks their device for less motion gets none of it.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    --ease-out: cubic-bezier(.16, 1, .3, 1);
+    --ease-spring: linear(0, .009, .035 2.1%, .141, .281 6.7%, .723 12.9%, .938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, .991, .977 51%, .974 53.8%, .975 57.1%, .997 69.8%, 1.003 76.9%, 1.004 83.8%, 1);
+    --step: 45ms;
+  }
+
+  /* ---------- Between pages ---------- */
+  @view-transition { navigation: auto; }
+  ::view-transition-old(root) { animation-duration: .14s; }
+  ::view-transition-new(root) { animation-duration: .24s; }
+
+  /* ---------- Arriving ---------- */
+  .shell-main > *, .shell-main .stack > .sheet, .shell-main .stack > .alert, .shell-main .home > *, .preview-group { animation: rise .5s var(--ease-out) backwards; }
+  .shell-main > :nth-child(2), .shell-main .stack > :nth-child(2), .shell-main .home > :nth-child(2) { animation-delay: var(--step); }
+  .shell-main > :nth-child(3), .shell-main .stack > :nth-child(3), .shell-main .home > :nth-child(3) { animation-delay: calc(var(--step) * 2); }
+  .shell-main .stack > :nth-child(n + 4) { animation-delay: calc(var(--step) * 3); }
+
+  .shell-main .sheet > .row, .launcher > li, .figures > div { animation: rise-small .4s var(--ease-out) backwards; }
+  :is(.sheet > .row, .launcher > li, .figures > div):nth-child(2) { animation-delay: var(--step); }
+  :is(.sheet > .row, .launcher > li, .figures > div):nth-child(3) { animation-delay: calc(var(--step) * 2); }
+  :is(.sheet > .row, .launcher > li, .figures > div):nth-child(4) { animation-delay: calc(var(--step) * 3); }
+  :is(.sheet > .row, .launcher > li, .figures > div):nth-child(5) { animation-delay: calc(var(--step) * 4); }
+  :is(.sheet > .row, .launcher > li, .figures > div):nth-child(n + 6) { animation-delay: calc(var(--step) * 5); }
+  .empty, .waiting { animation: fade .4s ease-out backwards; }
+  .waiting { animation-delay: .12s; }
+
+  .notice, .reveal { animation: rise-small .35s var(--ease-out) backwards; }
+  .notice--bad[role="alert"] { animation: nudge .45s ease-out; }
+  .is-found { animation: found 1.8s ease-out; }
+
+  /* ---------- Lists that change while someone looks at them ---------- */
+  .row-move { transition: transform .35s var(--ease-out); }
+  /* Out of the flow, so the rows below start closing the gap at once. */
+  .sheet { position: relative; }
+  .row-leave-active { position: absolute; width: 100%; pointer-events: none; transition: opacity .12s ease-in; }
+  .row-leave-to { opacity: 0; }
+
+  /* What opens inside a row pushes the rest down instead of appearing on top of it. */
+  :is(form, div).row-detail { animation: fade .3s ease-out; }
+  @supports (interpolate-size: allow-keywords) {
+    :is(form, div).row-detail { interpolate-size: allow-keywords; animation: unfold .35s var(--ease-out); }
+  }
+
+  /* ---------- Sign-in ---------- */
+  .auth-intro > *, .auth-form > *, .form-fields > *, .steps > li { animation: rise-small .5s var(--ease-out) backwards; }
+  .auth-intro > :nth-child(2), :is(.auth-form, .form-fields) > :nth-child(2), .steps > :nth-child(2) { animation-delay: calc(var(--step) * 1); }
+  .auth-intro > :nth-child(3), :is(.auth-form, .form-fields) > :nth-child(3), .steps > :nth-child(3) { animation-delay: calc(var(--step) * 2); }
+  :is(.auth-form, .form-fields) > :nth-child(4) { animation-delay: calc(var(--step) * 3); }
+  :is(.auth-form, .form-fields) > :nth-child(n + 5) { animation-delay: calc(var(--step) * 4); }
+  :is(.auth-form, .form-fields) > .form-fields { animation: none; }
+  /* An error answers something just done, so it never waits its turn. */
+  :is(.auth-form, .form-fields) > .notice--bad { animation: nudge .45s ease-out; animation-delay: 0s; }
+  .auth-intro::after { animation: mark 1.1s var(--ease-out) backwards; }
+  .link-pair > :first-child { animation: from-left .6s var(--ease-out) backwards; }
+  .link-pair > :last-child { animation: from-right .6s var(--ease-out) backwards; }
+  .link-pair > svg { animation: pop .5s var(--ease-spring) .2s backwards; }
+
+  /* ---------- Controls ---------- */
+  [data-balsa="button"] { transition-property: color, background-color, border-color, box-shadow, transform, opacity; }
+  [data-balsa="button"]:active:not(:disabled) { transform: scale(.97); }
+  .icon-button, .search-trigger, .filter button, .shell-nav a, .shell-tabs > *, .row-link, .launcher li > *, .account-choice > *, .search-results li, .text-button, .docs a, .auth a {
+    transition: background-color .18s ease-out, border-color .18s ease-out, color .18s ease-out, scale .18s var(--ease-out);
+  }
+  .icon-button:active, .filter button:active, .shell-tabs > :active { scale: .93; }
+  .row-icon:last-child, .account-choice svg:last-child, .launcher a svg { transition: translate .25s var(--ease-out), color .18s ease-out; }
+  .row-link:hover .row-icon:last-child, .account-choice > :hover svg:last-child { translate: 4px 0; }
+  .launcher a:hover svg { translate: 2px -2px; }
+  .launcher .monogram { transition: scale .3s var(--ease-spring); }
+  .launcher a:hover .monogram { scale: 1.06; }
+  .brand img { transition: rotate .5s var(--ease-spring), scale .5s var(--ease-spring); }
+  a.brand:hover img { rotate: -8deg; scale: 1.08; }
+  .account-trigger svg:last-child { transition: rotate .25s var(--ease-out); }
+  .account-trigger[aria-expanded="true"] svg:last-child { rotate: 180deg; }
+  .check-line input, .scope input, .scope-options input { transition: scale .18s var(--ease-out); }
+  :is(.check-line, .scope, .scope-options label):active input { scale: .85; }
+
+  /* The current section fills in behind its name. */
+  .shell-nav a { position: relative; isolation: isolate; }
+  .shell-nav a::before { position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: var(--balsa-color-primary); opacity: 0; scale: .9 .8; transition: opacity .18s ease-out, scale .35s var(--ease-out); content: ""; }
+  .shell-nav a[aria-current="page"] { background: none; }
+  .shell-nav a[aria-current="page"]::before { opacity: 1; scale: 1; }
+  .shell-nav a > svg { transition: scale .3s var(--ease-spring); }
+  .shell-nav a:hover > svg { scale: 1.1; }
+  .shell-tabs [aria-current="page"] svg, .shell-tabs button svg { animation: pop .4s var(--ease-spring); }
+
+  /* ---------- Small signals ---------- */
+  .status-dot { animation: pop .5s var(--ease-spring) .15s backwards; }
+  .meter i.on { animation: fill .5s var(--ease-out) .25s backwards; transform-origin: left; }
+  .meter i.on:nth-child(2) { animation-delay: .35s; }
+  .meter i.on:nth-child(3) { animation-delay: .45s; }
+  .meter i.on:nth-child(n + 4) { animation-delay: .55s; }
+  .code-grid > * { animation: rise-small .35s var(--ease-out) backwards; }
+  .code-grid > :nth-child(n + 3) { animation-delay: var(--step); }
+  .code-grid > :nth-child(n + 5) { animation-delay: calc(var(--step) * 2); }
+  .code-grid > :nth-child(n + 7) { animation-delay: calc(var(--step) * 3); }
+
+  /* The list lives in the top layer and is only drawn once open, so its entrance is an animation. */
+  [data-balsa="select-popover"]:popover-open { transform-origin: top; animation: unroll .2s var(--ease-out); }
+
+  /* ---------- Developers ---------- */
+  .docs-hero > * { animation: rise .7s var(--ease-out) backwards; }
+  .docs-hero > :nth-child(2) { animation-delay: 80ms; }
+  .docs-hero > :nth-child(n + 3) { animation-delay: .16s; }
+  @supports (animation-timeline: view()) {
+    .docs-section { animation: rise linear both; animation-timeline: view(); animation-range: entry 0% entry min(45%, 260px); }
+  }
+
+  @media (max-width: 860px) {
+    .shell-nav { display: block; visibility: hidden; opacity: 0; translate: 0 32px; transition: opacity .16s ease-in, translate .2s ease-in, visibility 0s .2s; }
+    .shell-nav--open { visibility: visible; opacity: 1; translate: 0 0; transition: opacity .2s ease-out, translate .4s var(--ease-out), visibility 0s; }
+    .veil-enter-active { transition: opacity .25s ease-out; }
+    .veil-leave-active { transition: opacity .18s ease-in; }
+    .veil-enter-from, .veil-leave-to { opacity: 0; }
+  }
+}
+
+@keyframes fade { from { opacity: 0; } }
+@keyframes rise { from { opacity: 0; translate: 0 16px; } }
+@keyframes rise-small { from { opacity: 0; translate: 0 8px; } }
+@keyframes from-left { from { opacity: 0; translate: -20px 0; } }
+@keyframes from-right { from { opacity: 0; translate: 20px 0; } }
+@keyframes pop { from { opacity: 0; scale: .6; } }
+@keyframes fill { from { scale: 0 1; } }
+@keyframes unroll { from { opacity: 0; transform: translateY(-6px) scaleY(.94); } }
+@keyframes unfold { from { height: 0; opacity: 0; overflow: clip; } to { overflow: clip; } }
+@keyframes mark { from { opacity: 0; translate: 40px 40px; rotate: 8deg; } }
+@keyframes nudge { 0% { opacity: 0; translate: 0; } 25% { opacity: 1; translate: -5px 0; } 50% { translate: 4px 0; } 75% { translate: -2px 0; } 100% { translate: 0; } }
+@keyframes found { 0%, 60% { outline-color: var(--brand); } 25% { outline-offset: 7px; } 100% { outline-color: transparent; } }
+
+/* Bottom bar and messages share the lower edge on a phone; the messages sit above it. */
+@media (max-width: 860px) {
+  body:has(.shell-tabs) [data-balsa="toast-viewport"] { bottom: calc(80px + env(safe-area-inset-bottom)); }
+}

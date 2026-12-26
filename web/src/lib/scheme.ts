@@ -7,10 +7,15 @@ export function currentScheme(): Scheme {
 }
 
 export function applyScheme(scheme: Scheme) {
-  if (scheme === "dark") delete document.documentElement.dataset.scheme;
-  else document.documentElement.dataset.scheme = scheme;
   try {
     if (scheme === "dark") localStorage.removeItem("karmancos-scheme");
     else localStorage.setItem("karmancos-scheme", scheme);
   } catch { /* The choice still applies to this page. */ }
+  const paint = () => {
+    if (scheme === "dark") delete document.documentElement.dataset.scheme;
+    else document.documentElement.dataset.scheme = scheme;
+  };
+  // The choice is saved above, so leaving the page halfway through the fade does not lose it.
+  if (!document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) paint();
+  else document.startViewTransition(paint);
 }

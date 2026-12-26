@@ -7,6 +7,7 @@ import {
   watch,
 } from "vue";
 import type { ThemeInput } from "./theme";
+import { hasOpenLayer } from "./modal-stack";
 import Toast, {
   type ToastSize,
   type ToastVariant,
@@ -130,7 +131,7 @@ const visibleItems = computed(() =>
   model.value.slice(-safeLimit.value).reverse(),
 );
 const viewportClasses = computed(() => [
-  "pointer-events-none z-[70] flex max-h-[calc(100dvh-2rem)] max-w-sm gap-balsa-md overflow-y-auto overscroll-contain",
+  "pointer-events-none z-[600] flex max-h-[calc(100dvh-2rem)] max-w-sm gap-balsa-md overflow-y-auto overscroll-contain",
   props.contained
     ? "absolute w-[calc(100%-2rem)]"
     : "fixed w-[calc(100vw-2rem)]",
@@ -222,7 +223,8 @@ function handleAction(item: ToastItem): void {
 }
 
 function handleDocumentKeydown(event: KeyboardEvent): void {
-  if (event.defaultPrevented || event.key !== "Escape" || model.value.length === 0) return;
+  // With a dialog open, Escape is meant for the dialog; the message goes away on its own.
+  if (event.defaultPrevented || event.key !== "Escape" || model.value.length === 0 || hasOpenLayer()) return;
   const item = [...visibleItems.value].find((candidate) => candidate.dismissible !== false);
   if (!item) return;
   event.preventDefault();
@@ -321,10 +323,10 @@ onBeforeUnmount(() => {
         :data-position="props.position"
         :aria-label="props.label"
         :class="viewportClasses"
-        enter-active-class="transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none"
+        enter-active-class="transition-[opacity,translate] duration-balsa-slow ease-balsa motion-reduce:transition-none"
         :enter-from-class="currentTransitionClasses.enterFrom"
         enter-to-class="translate-y-0 opacity-100"
-        leave-active-class="transition-[opacity,transform] duration-150 ease-in motion-reduce:transition-none"
+        leave-active-class="transition-[opacity,translate] duration-150 ease-in motion-reduce:transition-none"
         leave-from-class="translate-y-0 opacity-100"
         :leave-to-class="currentTransitionClasses.leaveTo"
         move-class="transition-transform duration-200 motion-reduce:transition-none"

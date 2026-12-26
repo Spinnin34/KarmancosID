@@ -27,6 +27,8 @@ const host = (client: AdminClient) => { try { return new URL(client.redirectUris
 function open(id: string) { secret.value = ""; selectedId.value = id; }
 async function saved(created: { id: string; clientSecret: string | null } | null) {
   creating.value = false;
+  // Changing the type replaces the credentials, so a secret still on screen may no longer work.
+  secret.value = "";
   await reload();
   emit("changed");
   if (created) { open(created.id); secret.value = created.clientSecret ?? ""; }
@@ -66,13 +68,13 @@ async function remove(client: AdminClient) {
   <ResourceState :ready="Boolean(data)" :error="error" @retry="reload">
     <section class="sheet" aria-label="Aplicaciones registradas">
       <div v-if="data?.length" class="toolbar toolbar--top"><Input id="client-search" v-model="query" label="Buscar" placeholder="Nombre, identificador o dominio" /></div>
-      <button v-for="client in visible" :key="client.id" type="button" class="row row-link" @click="open(client.id)">
+      <TransitionGroup name="row"><button v-for="client in visible" :key="client.id" type="button" class="row row-link" @click="open(client.id)">
         <span class="monogram" aria-hidden="true">{{ client.name.charAt(0) }}</span>
         <span class="row-main"><strong>{{ client.name }}</strong><small>{{ host(client) }}</small></span>
         <span v-if="client.disabled" class="tag tag--warn">En pausa</span>
         <span v-if="client.clientType === 'confidential' && !client.secretAvailable" class="tag tag--warn">Sin secreto guardado</span>
         <ChevronRight class="row-icon" :size="18" aria-hidden="true" />
-      </button>
+      </button></TransitionGroup>
       <div v-if="!visible.length" class="empty"><strong>{{ query ? "Ninguna aplicación coincide" : "Todavía no hay aplicaciones" }}</strong><p v-if="!query">Añade la primera o aprueba una solicitud.</p></div>
     </section>
   </ResourceState>

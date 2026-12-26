@@ -18,7 +18,7 @@ La aplicación de producción se ejecuta en Pterodactyl con Bun. MongoDB es el �
 - Consola para aplicaciones, solicitudes, cuentas, sesiones y registro de actividad.
 - SDK de navegador en [`sdk/`](sdk/README.md).
 
-Sin correo, las cuentas no tienen verificación automática ni recuperación por email. Una persona administradora nunca puede consultar ni establecer la contraseña de otra cuenta.
+Sin correo, las cuentas no tienen verificación automática ni recuperación por email. Una persona administradora puede poner una contraseña nueva a otra cuenta, sin los requisitos del registro, pero nunca consultar la actual. El cambio cierra todas sus sesiones y queda en el registro de actividad.
 
 ## Requisitos
 

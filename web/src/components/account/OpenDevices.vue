@@ -39,12 +39,12 @@ async function closeOthers() {
   </header>
   <ResourceState :ready="Boolean(data)" :error="error" @retry="reload">
     <section class="sheet" aria-label="Sesiones abiertas">
-      <div v-for="session in data" :key="session.reference" class="row">
+      <TransitionGroup name="row"><div v-for="session in data ?? []" :key="session.reference" class="row">
         <component :is="isPhone(session.device) ? Smartphone : Monitor" class="row-icon" :size="20" aria-hidden="true" />
         <div class="row-main"><strong>{{ session.device || "Dispositivo desconocido" }}</strong><small>{{ session.current ? "Activo ahora" : `Activo ${formatRelative(session.lastAccessedAt)}` }}. Entraste el {{ formatDateTime(session.createdAt) }}.</small></div>
         <span v-if="session.current" class="tag tag--good">Este dispositivo</span>
         <Button v-else variant="outline" color="secondary" :loading="busy === session.reference" @click="close(session)">Cerrar sesión</Button>
-      </div>
+      </div></TransitionGroup>
     </section>
   </ResourceState>
 </template>

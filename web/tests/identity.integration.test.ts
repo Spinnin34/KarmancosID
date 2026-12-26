@@ -283,6 +283,26 @@ test("registration, CSRF, admin MFA, recovery, OIDC and PKCE work together", { s
     method: "POST", body: { identifier: email, password: "New-test-user-password-2026" },
   });
   assert.equal(recoveredLogin.status, 200);
+
+  // An administrator can set any password, however short, and it closes whatever was open.
+  const setPassword = (jar: CookieJar, id: string, password: unknown) => call(jar, `/api/admin/users/${id}/password`, { method: "POST", body: { password } });
+  const pendingRecovery = await call(adminJar, `/api/admin/users/${user._id}/recovery-code`, { method: "POST" });
+  assert.equal(pendingRecovery.status, 201);
+  const pendingCode = (await json(pendingRecovery)).recoveryCode as string;
+  assert.equal((await setPassword(userJar, admin._id, "1")).status, 403);
+  assert.equal((await setPassword(adminJar, admin._id, "1")).status, 409);
+  assert.equal((await setPassword(adminJar, "nobody", "1")).status, 404);
+  for (const unusable of ["", "   ", "x".repeat(129), 1234]) assert.equal((await setPassword(adminJar, user._id, unusable)).status, 400);
+  assert.equal((await call(userJar, "/api/auth/me")).status, 200);
+  assert.equal((await setPassword(adminJar, user._id, "1")).status, 204);
+  assert.equal((await call(userJar, "/api/auth/me")).status, 401);
+  await initializeCsrf(userJar);
+  assert.equal((await call(userJar, "/api/auth/recovery/complete", {
+    method: "POST", body: { recoveryCode: pendingCode, newPassword: "Yet-another-password-2026" },
+  })).status, 400);
+  await initializeCsrf(userJar);
+  assert.equal((await call(userJar, "/api/auth/login", { method: "POST", body: { identifier: email, password: "New-test-user-password-2026" } })).status, 401);
+  assert.equal((await call(userJar, "/api/auth/login", { method: "POST", body: { identifier: email, password: "1" } })).status, 200);
 });
 
 

@@ -115,7 +115,7 @@ async function signOut() {
       </div>
     </nav>
     <main ref="main" class="shell-main" tabindex="-1"><slot /></main>
-    <div v-if="menuOpen" class="shell-veil" @click="menuOpen = false" />
+    <Transition name="veil"><div v-if="menuOpen" class="shell-veil" @click="menuOpen = false" /></Transition>
     <nav class="shell-tabs" aria-label="Accesos principales">
       <a v-for="section in tabs" :key="section.id" :href="`#${section.id}`" :aria-current="!menuOpen && active === section.id ? 'page' : undefined" @click="menuOpen = false">
         <component :is="section.icon" :size="21" aria-hidden="true" /><span>{{ section.tab }}</span>

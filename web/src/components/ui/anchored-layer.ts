@@ -43,7 +43,8 @@ export function getAnchoredLayerPosition(
 ): AnchoredLayerPosition {
   const padding = options.viewportPadding ?? 8;
   const anchorRect = anchor.getBoundingClientRect();
-  const layerRect = layer.getBoundingClientRect();
+  // The laid-out size, not the painted one: the layer is measured while its entrance still scales it.
+  const layerRect = { width: layer.offsetWidth, height: layer.offsetHeight };
   const width = Math.min(
     layerRect.width || 320,
     Math.max(0, window.innerWidth - padding * 2),

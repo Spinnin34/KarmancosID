@@ -347,7 +347,10 @@ function handleKeydown(event: KeyboardEvent): void {
     if (option) selectOption(option);
   }
 
-  if (event.key === "Escape") {
+  if (event.key === "Escape" && isOpen.value) {
+    // Only the list closes; the dialog around it stays.
+    event.preventDefault();
+    event.stopPropagation();
     closeMenu();
   }
 

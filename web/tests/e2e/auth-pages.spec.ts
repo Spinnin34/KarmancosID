@@ -156,7 +156,7 @@ test("a phone reaches every section from the bottom bar", async ({ page }) => {
   await expect(page.getByRole("navigation", { name: "Tu cuenta" })).toBeHidden();
 });
 
-test("an administrator must finish two-step verification before the console opens", async ({ page }) => {
+test("an administrator must finish two-step verification before the console opens", async ({ page, browser }) => {
   await page.goto("/");
   await page.getByLabel("Usuario o correo").fill("admin@example.test");
   await page.locator("input[type=password]").fill("consola-local-de-pruebas");
@@ -176,7 +176,56 @@ test("an administrator must finish two-step verification before the console open
   await page.getByRole("textbox", { name: "Nombre", exact: true }).fill("Tienda");
   await page.getByLabel("Direcciones de retorno").fill("https://tienda.example.test/callback");
   await page.getByRole("button", { name: "Crear aplicación" }).click();
-  await expect(page.getByRole("dialog", { name: "Tienda" }).getByText(/^kmc_/)).toBeVisible();
+  const dialog = page.getByRole("dialog", { name: "Tienda" });
+  await expect(dialog.getByText(/^kmc_/)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+
+  // A password the sign-up form would refuse, set by the administrator and used to sign in.
+  const visitor = await browser.newContext();
+  await visitor.addInitScript(() => { Reflect.deleteProperty(window, "PublicKeyCredential"); });
+  const theirs = await visitor.newPage();
+  await theirs.goto("/registro");
+  const name = await register(theirs);
+  await expect(theirs).toHaveURL(/\/cuenta/);
+  await page.getByRole("link", { name: "Cuentas" }).click();
+  await page.getByLabel("Buscar", { exact: true }).fill(name);
+  await page.locator(".row", { hasText: `@${name}` }).getByRole("button", { name: "Gestionar a Alba Serrano" }).click();
+  const account = page.getByRole("dialog", { name: "Alba Serrano", exact: true });
+  await account.getByLabel("Contraseña nueva").fill("1");
+  await account.getByRole("button", { name: "Cambiar contraseña" }).click();
+  await page.getByRole("dialog", { name: /Cambiar la contraseña de/ }).getByRole("button", { name: "Cambiar contraseña" }).click();
+  await expect(page.getByText("Contraseña de Alba Serrano cambiada")).toBeVisible();
+  await theirs.goto("/login");
+  await theirs.getByLabel("Usuario o correo").fill(name);
+  await theirs.locator("input[type=password]").fill("1");
+  await theirs.getByRole("button", { name: "Iniciar sesión" }).click();
+  await expect(theirs.getByRole("heading", { name: "Alba Serrano" })).toBeVisible();
+  await visitor.close();
+});
+
+test("a confirmation opens above the dialog that asked for it, and Escape closes one at a time", async ({ page }) => {
+  await page.goto("/admin?preview=1#users");
+  await page.getByRole("button", { name: "Gestionar a Daniel" }).click();
+  const account = page.locator("#user-dialog");
+  const question = page.locator("#confirm-dialog");
+  for (const action of ["Crear código de recuperación", "Dar administración", "Bloquear cuenta"]) {
+    await account.getByRole("button", { name: action }).click();
+    // A real click: it fails if anything covers the button.
+    await question.getByRole("button", { name: "Cancelar" }).last().click();
+    await expect(question).toBeHidden();
+  }
+  await account.getByRole("button", { name: "Crear código de recuperación" }).click();
+  await question.getByRole("button", { name: "Crear código" }).click();
+  await expect(account.getByText("PRVW-6K2M-9T4A")).toBeVisible();
+  await account.getByRole("button", { name: "Bloquear cuenta" }).click();
+  await expect(question).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(question).toBeHidden();
+  await expect(account).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(account).toBeHidden();
+  await expect(page.getByRole("button", { name: "Gestionar a Daniel" })).toBeFocused();
 });
 
 test("the developers page documents the integration and takes requests", async ({ page }) => {

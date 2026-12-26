@@ -79,13 +79,16 @@ const triggerClasses = computed(() =>
   ),
 );
 const layerClasses = computed(() => [
-  "z-[65]",
+  // Above every dialog, so a menu opened inside one is never covered by it.
+  "z-[500]",
   props.contained ? "absolute" : "fixed",
 ]);
 const layerStyle = computed(() => ({
   left: `${position.value.left}px`,
   top: `${position.value.top}px`,
   maxHeight: `${position.value.maxHeight}px`,
+  // Grows out of the edge that touches the trigger.
+  transformOrigin: `${props.align === "end" ? "right" : props.align === "center" ? "center" : "left"} ${resolvedSide.value === "top" ? "bottom" : "top"}`,
 }));
 
 function resolveContext(): void {
@@ -198,10 +201,10 @@ onBeforeUnmount(() => {
 
     <Teleport to="body" :disabled="props.contained">
       <Transition
-        enter-active-class="transition-[opacity,transform] duration-150 ease-out"
-        enter-from-class="translate-y-1 opacity-0"
-        leave-active-class="transition-[opacity,transform] duration-100 ease-in"
-        leave-to-class="translate-y-1 opacity-0"
+        enter-active-class="transition-[opacity,translate,scale] duration-balsa-normal ease-balsa"
+        enter-from-class="-translate-y-2 scale-95 opacity-0"
+        leave-active-class="transition-[opacity,translate,scale] duration-100 ease-in"
+        leave-to-class="-translate-y-1 scale-[.98] opacity-0"
       >
         <div
           v-if="model"

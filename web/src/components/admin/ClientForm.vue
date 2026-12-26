@@ -22,7 +22,8 @@ const form = reactive({
   homepageUrl: current?.homepageUrl ?? "", privacyPolicyUrl: current?.privacyPolicyUrl ?? "", termsUrl: current?.termsUrl ?? "",
 });
 const scopes = reactive({ value: (current?.scopes ?? ["profile", "email"]).filter((scope) => scope !== "openid") });
-const typeChanged = computed(() => current && form.clientType !== current.clientType);
+// Compared with the saved version, which changes when this form is saved.
+const typeChanged = computed(() => props.client && form.clientType !== props.client.clientType);
 const types = [{ label: "Servidor, con secreto", value: "confidential" }, { label: "Navegador o móvil, sin secreto", value: "public" }];
 
 const submit = () => run("save", async () => {

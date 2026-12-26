@@ -4,6 +4,7 @@ defineOptions({ name: "BalsaModal" });
 import { X } from "@lucide/vue";
 import { computed, nextTick, onBeforeUnmount, ref, useAttrs, watch } from "vue";
 import type { Shadow, ThemeInput } from "./theme";
+import { closeLayer, isTopLayer, openLayer } from "./modal-stack";
 import { semanticColorClasses, type ActionColor } from "./types";
 import { useResolvedThemeProps } from "./theme-context";
 import Icon from "./Icon.vue";
@@ -54,8 +55,9 @@ const portalPresentation = computed(() =>
  * Resolved on open, the way every other teleporting Balsa layer does it.
  */
 const resolvedPalette = ref<string>();
-let lockedScrollX = 0;
-let lockedScrollY = 0;
+const layerId = Symbol(props.id);
+/** Set on open, above every dialog already on screen. Kept while closing so the exit plays in place. */
+const layer = ref<number | undefined>(rawProps.contained ? undefined : 50);
 let returnFocusElement: HTMLElement | null = null;
 
 const titleId = computed(() => `${props.id}-title`);
@@ -67,11 +69,13 @@ const layerPositionClasses = computed(() =>
 );
 const backdropClasses = computed(() => [
   layerPositionClasses.value,
-  "z-40 cursor-default bg-balsa-overlay backdrop-balsa",
+  props.contained ? "z-40" : "",
+  "cursor-default bg-balsa-overlay backdrop-balsa",
 ]);
 
 const viewportClasses = computed(() => [
-  "pointer-events-none z-50 flex",
+  "pointer-events-none flex",
+  props.contained ? "z-50" : "",
   layerPositionClasses.value,
   props.presentation === "fullscreen"
     ? "items-stretch justify-stretch p-0"
@@ -161,22 +165,22 @@ const panelClasses = computed(() => [
 const panelEnterFromClass = computed(() =>
   props.presentation === "sheet"
     ? "translate-y-[105%] opacity-100"
-    : "translate-y-20 scale-95 opacity-0",
+    : "translate-y-6 scale-[.97] opacity-0",
 );
 const panelLeaveToClass = computed(() =>
   props.presentation === "sheet"
     ? "translate-y-[105%] opacity-100"
-    : "translate-y-20 scale-95 opacity-0",
+    : "translate-y-6 scale-[.97] opacity-0",
 );
 const panelEnterActiveClass = computed(() =>
   props.presentation === "sheet"
-    ? "transition-all duration-500 ease-out"
-    : "transition-all duration-300 ease-out",
+    ? "transition-[opacity,translate,scale] duration-balsa-slow ease-balsa"
+    : "transition-[opacity,translate,scale] duration-balsa-slow ease-balsa",
 );
 const panelLeaveActiveClass = computed(() =>
   props.presentation === "sheet"
-    ? "transition-all duration-300 ease-in"
-    : "transition-all duration-300 ease-in",
+    ? "transition-[opacity,translate,scale] duration-balsa-normal ease-in"
+    : "transition-[opacity,translate,scale] duration-balsa-fast ease-in",
 );
 const closeButtonClasses = computed(() =>
   props.presentation === "fullscreen"
@@ -200,7 +204,8 @@ const eyebrowClasses = computed(() =>
  */
 const bodyClasses = computed(() =>
   props.presentation === "dialog"
-    ? "min-h-0 flex-1 overflow-y-auto"
+    // The bleed leaves room for focus rings, which the scroll container would otherwise cut.
+    ? "-mx-3 -mb-3 min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3"
     : undefined,
 );
 const descriptionClasses = computed(() =>
@@ -213,78 +218,51 @@ function closeModal(): void {
   model.value = false;
 }
 
-function handleKeydown(event: KeyboardEvent): void {
-  if (event.key === "Escape" && model.value) {
-    closeModal();
-  }
+function focusableElements(dialog: HTMLElement | null): HTMLElement[] {
+  return Array.from(
+    dialog?.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]',
+    ) ?? [],
+  ).filter((element) => element.tabIndex >= 0 && element.getClientRects().length > 0);
+}
 
-  if (event.key !== "Tab" || !model.value) return;
+/**
+ * Listens on the document, because focus falls back to the body when the focused control is
+ * disabled or removed, and Escape has to keep working then. Only the dialog on top answers.
+ */
+function handleKeydown(event: KeyboardEvent): void {
+  if (!model.value || (!props.contained && !isTopLayer(layerId))) return;
+  if (event.key === "Escape" && !event.defaultPrevented) {
+    event.preventDefault();
+    closeModal();
+    return;
+  }
+  if (event.key !== "Tab") return;
 
   const dialog = document.getElementById(props.id);
-  const focusable = Array.from(
-    dialog?.querySelectorAll<HTMLElement>(
-      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-    ) ?? [],
-  );
+  const focusable = focusableElements(dialog);
   const first = focusable[0];
-  const last = focusable[focusable.length - 1];
+  const last = focusable.at(-1);
+  const active = document.activeElement;
 
   if (!first || !last) {
     event.preventDefault();
     dialog?.focus();
-    return;
-  }
-
-  if (event.shiftKey && document.activeElement === first) {
+  } else if (!dialog?.contains(active)) {
+    event.preventDefault();
+    first.focus();
+  } else if (event.shiftKey && (active === first || active === dialog)) {
     event.preventDefault();
     last.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
+  } else if (!event.shiftKey && active === last) {
     event.preventDefault();
     first.focus();
   }
 }
 
-function preventPageScroll(event: Event): void {
-  const target = event.target;
-  if (target instanceof Element && target.closest('[role="dialog"]')) return;
-  event.preventDefault();
-}
-
-function preventPageKeyboardScroll(event: KeyboardEvent): void {
-  const target = event.target as HTMLElement | null;
-
-  if (target instanceof Element && target.closest('[role="dialog"]')) return;
-
-  if (
-    ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(
-      event.key,
-    )
-  ) {
-    event.preventDefault();
-  }
-}
-
-function restoreLockedScrollPosition(): void {
-  if (window.scrollX !== lockedScrollX || window.scrollY !== lockedScrollY) {
-    window.scrollTo(lockedScrollX, lockedScrollY);
-  }
-}
-
-function lockPageScroll(): void {
-  lockedScrollX = window.scrollX;
-  lockedScrollY = window.scrollY;
-
-  window.addEventListener("wheel", preventPageScroll, { passive: false });
-  window.addEventListener("touchmove", preventPageScroll, { passive: false });
-  window.addEventListener("keydown", preventPageKeyboardScroll);
-  window.addEventListener("scroll", restoreLockedScrollPosition);
-}
-
-function unlockPageScroll(): void {
-  window.removeEventListener("wheel", preventPageScroll);
-  window.removeEventListener("touchmove", preventPageScroll);
-  window.removeEventListener("keydown", preventPageKeyboardScroll);
-  window.removeEventListener("scroll", restoreLockedScrollPosition);
+function release(): void {
+  document.removeEventListener("keydown", handleKeydown);
+  if (!props.contained) closeLayer(layerId);
 }
 
 watch(model, async (isOpen) => {
@@ -295,29 +273,19 @@ watch(model, async (isOpen) => {
     returnFocusElement = document.activeElement instanceof HTMLElement
       ? document.activeElement
       : null;
-  }
-
-  if (!props.contained) {
-    if (isOpen) {
-      lockPageScroll();
-    } else {
-      unlockPageScroll();
-    }
-  }
-
-  if (isOpen) {
+    document.addEventListener("keydown", handleKeydown);
+    if (!props.contained) layer.value = openLayer(layerId);
     await nextTick();
-    document.getElementById(props.id)?.focus();
+    document.getElementById(props.id)?.focus({ preventScroll: true });
   } else {
+    release();
     await nextTick();
-    if (returnFocusElement?.isConnected) returnFocusElement.focus();
+    if (returnFocusElement?.isConnected) returnFocusElement.focus({ preventScroll: true });
     returnFocusElement = null;
   }
 });
 
-onBeforeUnmount(() => {
-  unlockPageScroll();
-});
+onBeforeUnmount(release);
 </script>
 
 <template>
@@ -336,10 +304,10 @@ onBeforeUnmount(() => {
   <Teleport to="body" :disabled="props.contained">
     <Transition
       appear
-      enter-active-class="transition-opacity duration-500 ease-out"
+      enter-active-class="transition-opacity duration-balsa-normal ease-out"
       enter-from-class="opacity-0"
       enter-to-class="opacity-100"
-      leave-active-class="transition-opacity duration-200 ease-in"
+      leave-active-class="transition-opacity duration-balsa-fast ease-in"
       leave-from-class="opacity-100"
       leave-to-class="opacity-0"
     >
@@ -349,8 +317,9 @@ onBeforeUnmount(() => {
         :data-theme="portalPresentation.id"
         :data-theme-base="portalPresentation.base"
         :data-palette="resolvedPalette"
-        :style="portalPresentation.style"
+        :style="[portalPresentation.style, { zIndex: layer }]"
         type="button"
+        tabindex="-1"
         :class="backdropClasses"
         :aria-label="props.closeLabel"
         @click="closeModal"
@@ -361,9 +330,8 @@ onBeforeUnmount(() => {
       :data-theme="portalPresentation.id"
       :data-theme-base="portalPresentation.base"
       :data-palette="resolvedPalette"
-      :style="portalPresentation.style"
+      :style="[portalPresentation.style, { zIndex: layer }]"
       :class="viewportClasses"
-      @keydown="handleKeydown"
     >
       <Transition
         appear
@@ -410,7 +378,7 @@ onBeforeUnmount(() => {
             </small>
             <h3
               :id="titleId"
-              class="mb-balsa-xs font-balsa-title text-lg font-semibold leading-none tracking-tight"
+              class="mb-balsa-xs font-balsa-title text-lg font-semibold leading-tight tracking-tight"
             >
               {{ props.title }}
             </h3>

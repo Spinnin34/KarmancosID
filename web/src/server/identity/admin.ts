@@ -5,6 +5,7 @@ import { subjectSector } from "./continuity";
 import { empty, json, readJson, requireString } from "./http";
 import { revokeIdentityAccess } from "./logout";
 import { describeDevice, logAudit } from "./operations";
+import { hashPassword } from "./password";
 import { validateScopes } from "./scopes";
 import { sessionReference, validateBackchannelLogoutUri, validateIdentity, validateOrigins, validatePublicUrl, validateRedirectUris } from "./security";
 import { activeSessionFilter, loadSession, requireAdmin, requireCsrf } from "./session";
@@ -185,6 +186,22 @@ export async function adminEndpoint(request: Request, path: string): Promise<Res
     await revokeIdentityAccess(user);
     await logAudit(context.user.email, "account.profile_admin_changed", updated.email);
     return json(adminUserResponse(updated));
+  }
+
+  const passwordMatch = path.match(/^\/api\/admin\/users\/([^/]+)\/password$/);
+  if (method === "POST" && passwordMatch) {
+    requireCsrf(request, context);
+    // Whoever administers decides the password, so the sign-up rules do not apply. It only has to be one the sign-in form accepts.
+    const { password } = await readJson(request);
+    if (typeof password !== "string" || !password.trim()) throw new HttpError(400, "Escribe la contraseña nueva.");
+    if (password.length > 128) throw new HttpError(400, "La contraseña no puede superar 128 caracteres.");
+    const user = await collections.users.findOne({ _id: decodeURIComponent(passwordMatch[1]) }, { projection: { profilePicture: 0 } });
+    if (!user) throw new HttpError(404, "No se encontró esa cuenta.");
+    if (user._id === context.user._id) throw new HttpError(409, "Cambia tu propia contraseña desde Mi cuenta.");
+    await collections.users.updateOne({ _id: user._id }, { $set: { passwordHash: await hashPassword(password), passwordChangedAt: new Date() } });
+    await Promise.all([revokeIdentityAccess(user), collections.accountRecoveryTokens.deleteMany({ userId: user._id })]);
+    await logAudit(context.user.email, "account.password_set_by_admin", user.email, request);
+    return empty();
   }
 
   if (method === "GET" && path === "/api/admin/sessions") {

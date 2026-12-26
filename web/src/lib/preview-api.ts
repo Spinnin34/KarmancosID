@@ -455,6 +455,7 @@ export async function handlePreviewRequest(path: string, init: PreviewRequestIni
     return undefined;
   }
   if (pathname === "/api/admin/activity" && method === "GET") return previewActivity();
+  if (/^\/api\/admin\/users\/[^/]+\/password$/.test(pathname) && method === "POST") return undefined;
   const recoveryCodeMatch = pathname.match(/^\/api\/admin\/users\/([^/]+)\/recovery-code$/);
   if (recoveryCodeMatch && method === "POST") {
     return { recoveryCode: "PRVW-6K2M-9T4A", expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString() };

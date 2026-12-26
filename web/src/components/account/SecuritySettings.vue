@@ -121,7 +121,7 @@ const changePassword = () => run("password", async () => {
           <div><h2 id="passkeys-title">Llaves de acceso</h2><p>Entra con tu huella, tu cara o el PIN del dispositivo. No se pueden adivinar ni robar con una página falsa.</p></div>
           <Button v-if="supported" :prefix-icon="Plus" :loading="busy === 'add'" @click="addPasskey">Crear llave</Button>
         </div>
-        <div v-for="passkey in data.passkeys" :key="passkey.id" class="row">
+        <TransitionGroup name="row"><div v-for="passkey in data.passkeys" :key="passkey.id" class="row">
           <KeyRound class="row-icon" :size="20" aria-hidden="true" />
           <div class="row-main">
             <strong>{{ passkey.name }}</strong>
@@ -131,7 +131,7 @@ const changePassword = () => run("password", async () => {
             <button class="icon-button" type="button" :aria-label="`Cambiar el nombre de ${passkey.name}`" @click="rename(passkey)"><Pencil :size="17" aria-hidden="true" /></button>
             <button class="icon-button" type="button" :aria-label="`Eliminar ${passkey.name}`" :disabled="Boolean(busy)" @click="removePasskey(passkey)"><Trash2 :size="17" aria-hidden="true" /></button>
           </div>
-        </div>
+        </div></TransitionGroup>
         <div v-if="!data.passkeys.length" class="empty"><strong>Todavía no tienes llaves</strong><p>{{ supported ? "Se guarda en este dispositivo o en tu gestor de contraseñas." : "Este navegador no admite llaves de acceso. Prueba con una versión reciente." }}</p></div>
       </section>
     </div>
