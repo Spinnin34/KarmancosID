@@ -1,6 +1,6 @@
 import { preserved, reference } from "./continuity";
 import { getStore } from "./storage";
-import { consumeRateLimit, logAudit } from "./operations";
+import { consumeRateLimit, logAudit, refundRateLimit } from "./operations";
 import { addSessionCookies, loadSession, requireCsrf, requirePasswordAuthenticated, requireRecentAuthentication, rotateSession, saveSession } from "./session";
 import { completeSignIn, destinationFor } from "./sign-in";
 import { empty, json, readJson, requireString } from "./http";
@@ -105,6 +105,10 @@ async function verifyLogin(request: Request): Promise<Response> {
   let usedRecoveryCode = false;
 
   if (/^\d{6}$/.test(submitted)) {
+    // Six digits can be guessed from many addresses at once. Recovery codes cannot, so they stay out of this limit and
+    // still let the owner in while someone else is using it up.
+    const accountRate = await consumeRateLimit(request, "mfa-account", context.user._id, 20, 60 * 60_000, { perIp: false });
+    if (!accountRate.allowed) throw new HttpError(429, "Demasiados códigos incorrectos en esta cuenta. Espera antes de volver a probar, o usa un código de recuperación o una llave de acceso.");
     const encrypted = context.user.mfaTotpSecretEncrypted;
     const secret = await preserved(reference("totp", context.user._id, encrypted)) ?? decryptTotpSecret(encrypted);
     const step = totpStepForCode(secret, submitted, Date.now());
@@ -121,6 +125,7 @@ async function verifyLogin(request: Request): Promise<Response> {
       { $set: { mfaLastUsedStep: step } },
     );
     if (consumed.modifiedCount !== 1) throw new HttpError(401, "El código no es válido o ya se ha utilizado.");
+    await refundRateLimit(request, "mfa-account", context.user._id, { perIp: false });
   } else {
     if (!/^[A-F0-9]{16}$/.test(normalizedRecoveryCode)) throw new HttpError(401, "El código no es válido.");
     const recoveryHash = sha256(normalizedRecoveryCode);

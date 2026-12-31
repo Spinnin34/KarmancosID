@@ -45,5 +45,5 @@ bun run build
 - Tras editar el SDK: `bun run sdk:sync`, actualiza `sdk/index.d.ts`, `sdk/README.md` y `web/src/lib/ai-docs.ts`. Una prueba compara la guía con el SDK, los permisos y el descubrimiento.
 - `serve.mjs` y las rutas de Astro son dos servidores: una ruta dinámica nueva debe funcionar en ambos.
 - Textos para personas en español claro; código y comentarios en inglés. Los comentarios explican el porqué.
-- Una colección o consulta nueva puede necesitar índice en `web/scripts/create-indexes.mjs`.
+- Una colección o consulta nueva puede necesitar índice en `web/scripts/indexes.mjs`.
 - La interfaz usa Balsa UI: lee `web/AGENTS.md` antes de crear controles.

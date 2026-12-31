@@ -9,7 +9,7 @@ import AppMark from "@/components/ui/AppMark.vue";
 import SecretValue from "@/components/shell/SecretValue.vue";
 import ClientForm from "./ClientForm.vue";
 import type { AdminClient, Overview } from "./contracts";
-import { askToConfirm, notify } from "@/lib/feedback";
+import { adminChange, askToConfirm, notify } from "@/lib/feedback";
 import { identityApi } from "@/lib/identity-api";
 import { useAction, useResource } from "@/lib/resource";
 
@@ -38,7 +38,7 @@ async function saved(created: { id: string; clientSecret: string | null } | null
 async function showSecret(client: AdminClient, rotate = false) {
   if (rotate && !await askToConfirm({ title: "¿Crear un secreto nuevo?", description: `${client.name} dejará de poder conectarse hasta que pongas el secreto nuevo en su servidor.`, action: "Crear secreto" })) return;
   await run("secret", async () => {
-    secret.value = (await identityApi<{ secret: string }>(`/api/admin/clients/${encodeURIComponent(client.id)}/secret`, { method: "POST", body: { rotate } })).secret;
+    secret.value = (await adminChange<{ secret: string }>(`/api/admin/clients/${encodeURIComponent(client.id)}/secret`, { method: "POST", body: { rotate } })).secret;
     if (rotate) await reload();
   });
 }
@@ -46,7 +46,7 @@ async function showSecret(client: AdminClient, rotate = false) {
 async function toggle(client: AdminClient) {
   if (!client.disabled && !await askToConfirm({ title: `¿Poner ${client.name} en pausa?`, description: "Nadie podrá entrar con su cuenta Karmancos hasta que la reactives.", action: "Poner en pausa" })) return;
   await run("status", async () => {
-    await identityApi(`/api/admin/clients/${encodeURIComponent(client.id)}/status`, { method: "PATCH", body: { disabled: !client.disabled } });
+    await adminChange(`/api/admin/clients/${encodeURIComponent(client.id)}/status`, { method: "PATCH", body: { disabled: !client.disabled } });
     await reload();
     notify(client.disabled ? "Aplicación reactivada" : "Aplicación en pausa");
   });
@@ -55,7 +55,7 @@ async function toggle(client: AdminClient) {
 async function remove(client: AdminClient) {
   if (!await askToConfirm({ title: `¿Eliminar ${client.name}?`, description: "Dejará de funcionar el acceso con Karmancos y no se puede deshacer. Si dudas, ponla en pausa.", action: "Eliminar aplicación" })) return;
   await run("delete", async () => {
-    await identityApi(`/api/admin/clients/${encodeURIComponent(client.id)}`, { method: "DELETE" });
+    await adminChange(`/api/admin/clients/${encodeURIComponent(client.id)}`, { method: "DELETE" });
     selectedId.value = "";
     await reload();
     emit("changed");

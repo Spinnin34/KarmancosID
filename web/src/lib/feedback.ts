@@ -1,5 +1,5 @@
 import { shallowRef } from "vue";
-import { IdentityApiError } from "./identity-api";
+import { IdentityApiError, identityApi, type IdentityRequestInit } from "./identity-api";
 
 interface ConfirmOptions { title: string; description: string; action: string }
 interface Toast { id: string; title: string; color: "success" | "destructive"; closeLabel: string; duration: number }
@@ -28,4 +28,14 @@ export async function withIdentityCheck<T>(action: () => Promise<T>): Promise<T 
   }
   const confirmed = await new Promise<boolean>((resolve) => { identityCheck.value = { resolve }; });
   return confirmed ? action() : undefined;
+}
+
+/** The person closed the identity check. `useAction` stops there without showing an error. */
+export class ActionCancelled extends Error {}
+
+/** A change from the console. The server asks administrators to confirm who they are when they signed in a while ago. */
+export async function adminChange<T>(path: string, init: IdentityRequestInit): Promise<T> {
+  const done = await withIdentityCheck(async () => ({ value: await identityApi<T>(path, init) }));
+  if (!done) throw new ActionCancelled();
+  return done.value;
 }

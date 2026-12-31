@@ -378,7 +378,7 @@ async function introspect(request: Request) {
     const { payload } = await verifyAccessToken(token);
     const user = await collections.users.findOne({ _id: record.userId, active: true });
     if (!user) return oauthJson({ active: false }, 200, cors);
-    return oauthJson({ active: true, client_id: client.clientId, username: user.email, sub: payload.sub, scope: (record.scopes ?? []).join(" "), exp: payload.exp, iat: payload.iat }, 200, cors);
+    return oauthJson({ active: true, client_id: client.clientId, ...(record.scopes?.includes("email") ? { username: user.email } : {}), sub: payload.sub, scope: (record.scopes ?? []).join(" "), exp: payload.exp, iat: payload.iat }, 200, cors);
   } catch { return oauthJson({ active: false }, 200, cors); }
 }
 

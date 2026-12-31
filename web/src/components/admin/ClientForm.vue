@@ -8,9 +8,8 @@ import Select from "@/components/ui/Select.vue";
 import Textarea from "@/components/ui/Textarea.vue";
 import ScopePicker from "@/components/shell/ScopePicker.vue";
 import type { AdminClient } from "./contracts";
-import { notify } from "@/lib/feedback";
+import { adminChange, notify } from "@/lib/feedback";
 import { lines } from "@/lib/format";
-import { identityApi } from "@/lib/identity-api";
 import { useAction } from "@/lib/resource";
 
 const props = defineProps<{ client?: AdminClient }>();
@@ -38,21 +37,21 @@ const changeLogo = (event: Event) => run("logo", async () => {
   if (!file || !current) return;
   const body = new FormData();
   body.set("file", file, file.name);
-  const result = await identityApi<{ logo: string | null }>(`/api/admin/clients/${encodeURIComponent(current.id)}/logo`, { method: "POST", body });
+  const result = await adminChange<{ logo: string | null }>(`/api/admin/clients/${encodeURIComponent(current.id)}/logo`, { method: "POST", body });
   logo.value = result.logo;
   emit("logo");
   notify("Logotipo actualizado");
 });
 const useSiteIcon = () => run("site-icon", async () => {
   if (!current) return;
-  const result = await identityApi<{ logo: string | null }>(`/api/admin/clients/${encodeURIComponent(current.id)}/logo/site`, { method: "POST" });
+  const result = await adminChange<{ logo: string | null }>(`/api/admin/clients/${encodeURIComponent(current.id)}/logo/site`, { method: "POST" });
   logo.value = result.logo;
   emit("logo");
   notify("Icono del sitio guardado");
 });
 const removeLogo = () => run("logo", async () => {
   if (!current) return;
-  await identityApi(`/api/admin/clients/${encodeURIComponent(current.id)}/logo`, { method: "DELETE" });
+  await adminChange(`/api/admin/clients/${encodeURIComponent(current.id)}/logo`, { method: "DELETE" });
   logo.value = null;
   emit("logo");
   notify("Logotipo eliminado");
@@ -64,11 +63,11 @@ const submit = () => run("save", async () => {
     postLogoutRedirectUris: lines(form.postLogoutRedirectUris), scopes: ["openid", ...scopes.value],
   };
   if (current) {
-    await identityApi(`/api/admin/clients/${encodeURIComponent(current.id)}`, { method: "PATCH", body });
+    await adminChange(`/api/admin/clients/${encodeURIComponent(current.id)}`, { method: "PATCH", body });
     notify("Aplicación guardada");
     emit("saved", null);
   } else {
-    emit("saved", await identityApi("/api/admin/clients", { method: "POST", body }));
+    emit("saved", await adminChange("/api/admin/clients", { method: "POST", body }));
     notify(`${form.name} ya puede conectarse`);
   }
 });

@@ -1,5 +1,5 @@
 import { onMounted, ref, shallowRef } from "vue";
-import { notify } from "./feedback";
+import { ActionCancelled, notify } from "./feedback";
 import { errorText } from "./format";
 
 /** One read from the server with its loading and error state. Keeps the previous value on screen while it refreshes. */
@@ -41,7 +41,10 @@ export function useAction() {
     if (busy.value) return false;
     busy.value = name;
     try { await action(); return true; }
-    catch (cause) { notify(errorText(cause, failure), "destructive"); return false; }
+    catch (cause) {
+      if (!(cause instanceof ActionCancelled)) notify(errorText(cause, failure), "destructive");
+      return false;
+    }
     finally { busy.value = ""; }
   }
   return { busy, run };

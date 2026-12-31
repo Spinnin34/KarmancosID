@@ -8,7 +8,7 @@ import PasswordField from "@/components/auth/PasswordField.vue";
 import ResourceState from "@/components/shell/ResourceState.vue";
 import SecretValue from "@/components/shell/SecretValue.vue";
 import type { AdminUser, Overview } from "./contracts";
-import { askToConfirm, notify } from "@/lib/feedback";
+import { adminChange, askToConfirm, notify } from "@/lib/feedback";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { identityApi } from "@/lib/identity-api";
 import { useAction, useResource } from "@/lib/resource";
@@ -58,7 +58,7 @@ async function replace(user: AdminUser) {
 
 const save = () => run("save", async () => {
   if (!selected.value) return;
-  const user = await identityApi<AdminUser>(`/api/admin/users/${encodeURIComponent(selected.value.id)}/profile`, { method: "PATCH", body: { ...draft } });
+  const user = await adminChange<AdminUser>(`/api/admin/users/${encodeURIComponent(selected.value.id)}/profile`, { method: "PATCH", body: { ...draft } });
   if (selected.value?.id === user.id) fill(user);
   await replace(user);
   notify("Datos guardados. Tendrá que volver a entrar.");
@@ -73,7 +73,7 @@ async function access(change: { active?: boolean; role?: "USER" | "ADMIN" }) {
     : { title: `¿Bloquear a ${user.displayName}?`, description: "Se cierran sus sesiones en todas partes y no podrá entrar.", action: "Bloquear" };
   if (!await askToConfirm(texts)) return;
   await run("access", async () => {
-    await replace(await identityApi<AdminUser>(`/api/admin/users/${encodeURIComponent(user.id)}/access`, { method: "PATCH", body: change }));
+    await replace(await adminChange<AdminUser>(`/api/admin/users/${encodeURIComponent(user.id)}/access`, { method: "PATCH", body: change }));
     notify("Acceso actualizado");
   });
 }
@@ -83,7 +83,7 @@ async function setPassword() {
   if (!user || busy.value || !password.value.trim()) return;
   if (!await askToConfirm({ title: `¿Cambiar la contraseña de ${user.displayName}?`, description: "La anterior deja de funcionar y se cierran sus sesiones en todas partes.", action: "Cambiar contraseña" })) return;
   await run("password", async () => {
-    await identityApi(`/api/admin/users/${encodeURIComponent(user.id)}/password`, { method: "POST", body: { password: password.value } });
+    await adminChange(`/api/admin/users/${encodeURIComponent(user.id)}/password`, { method: "POST", body: { password: password.value } });
     if (selected.value?.id === user.id) { password.value = ""; recovery.value = null; }
     emit("changed");
     notify(`Contraseña de ${user.displayName} cambiada`);
@@ -94,7 +94,7 @@ async function issueCode() {
   const user = selected.value;
   if (!user || !await askToConfirm({ title: "¿Has comprobado quién lo pide?", description: `Con este código se puede cambiar la contraseña de ${user.email}. Confirma antes su identidad por otro medio.`, action: "Crear código" })) return;
   await run("recovery", async () => {
-    const issued = await identityApi<{ recoveryCode: string; expiresAt: string }>(`/api/admin/users/${encodeURIComponent(user.id)}/recovery-code`, { method: "POST" });
+    const issued = await adminChange<{ recoveryCode: string; expiresAt: string }>(`/api/admin/users/${encodeURIComponent(user.id)}/recovery-code`, { method: "POST" });
     if (selected.value?.id === user.id) recovery.value = issued;
   });
 }

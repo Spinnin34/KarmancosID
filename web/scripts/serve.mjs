@@ -3,6 +3,8 @@ import { resolve } from "node:path";
 import { isIP } from "node:net";
 import { handleIdentityRequest } from "../src/server/identity/handler.ts";
 import { adoptMissingSiteIcons } from "../src/server/identity/site-icon.ts";
+import { getStore } from "../src/server/identity/storage.ts";
+import { ensureIndexes } from "./indexes.mjs";
 import { getIssuer, signingJwks } from "../src/server/identity/security.ts";
 import { GET as discovery } from "../src/pages/.well-known/openid-configuration.ts";
 import { GET as securityContact } from "../src/pages/.well-known/security.txt.ts";
@@ -68,6 +70,11 @@ const app = serve({
   },
   error() { return new Response("Error interno", { status: 500 }); },
 });
+// Without them expired sessions and limits are never deleted. In the background: a missing index must not stop sign-ins.
+void getStore().then(({ db }) => ensureIndexes(db)).then(
+  (failed) => console.log(failed.length ? `Indexes missing in: ${failed.join(", ")}` : "Indexes are current"),
+  (error) => console.error("Indexes could not be checked", error instanceof Error ? error.name : "Unknown error"),
+);
 // Later, so a restart answers people first.
 setTimeout(() => void adoptMissingSiteIcons(), 30_000).unref();
 console.log("Karmancos ID listening on port", app.port);

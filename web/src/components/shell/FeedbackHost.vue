@@ -61,7 +61,7 @@ async function check(kind: "password" | "passkey") {
         <Button @click="settleConfirmation(true)">{{ confirmation?.action }}</Button>
       </div>
     </Modal>
-    <Modal id="identity-check" :model-value="Boolean(identityCheck)" title="Confirma que eres tú" description="Este cambio afecta a la seguridad de tu cuenta." size="sm" close-label="Cancelar" @update:model-value="settleIdentity(false)">
+    <Modal id="identity-check" :model-value="Boolean(identityCheck)" title="Confirma que eres tú" description="Este cambio es delicado y ha pasado un rato desde que entraste." size="sm" close-label="Cancelar" @update:model-value="settleIdentity(false)">
       <form class="auth-form" @submit.prevent="check('password')">
         <Input id="identity-check-password" v-model="password" label="Contraseña" type="password" autocomplete="current-password" required />
         <p v-if="error" class="notice notice--bad" role="alert">{{ error }}</p>

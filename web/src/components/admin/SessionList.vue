@@ -4,7 +4,7 @@ import Button from "@/components/ui/Button.vue";
 import Input from "@/components/ui/Input.vue";
 import ResourceState from "@/components/shell/ResourceState.vue";
 import type { Overview } from "./contracts";
-import { notify } from "@/lib/feedback";
+import { adminChange, notify } from "@/lib/feedback";
 import { formatDateTime, formatRelative } from "@/lib/format";
 import { identityApi } from "@/lib/identity-api";
 import { useAction, useResource } from "@/lib/resource";
@@ -18,7 +18,7 @@ const query = ref("");
 const visible = computed(() => data.value?.filter((session) => `${session.email} ${session.device}`.toLowerCase().includes(query.value.trim().toLowerCase())) ?? []);
 
 const close = (session: Session) => run(session.reference, async () => {
-  await identityApi(`/api/admin/sessions/${session.reference}`, { method: "DELETE" });
+  await adminChange(`/api/admin/sessions/${session.reference}`, { method: "DELETE" });
   await reload();
   emit("changed");
   notify(`Sesión de ${session.email} cerrada`);

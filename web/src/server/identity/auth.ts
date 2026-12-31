@@ -3,6 +3,7 @@ import { clientLogoUrl } from "./client-repository";
 import { getStore } from "./storage";
 import { addSessionCookies, clearAuthCookies, loadSession, needsSecondFactor, requireAuthenticated, requireCsrf } from "./session";
 import { completeSignIn, destinationFor, keepAuthorization } from "./sign-in";
+import { withinFloodLimit } from "./flood-gate";
 import { consumeRateLimit, logAudit, refundRateLimit } from "./operations";
 import { createUser, findUserByEmail, findUserByIdentifier, pictureUrl, userResponse } from "./user-repository";
 import { isAuthorizationRequestCurrent } from "./auth-flow";
@@ -86,6 +87,8 @@ export async function authEndpoint(request: Request, path: string): Promise<Resp
     const identifier = normalizeIdentifier(String(input.identifier ?? input.email ?? ""));
     const password = requireString(input.password, "password", 128);
     keepAuthorization(context, input.continueAuthorization === true);
+    // Every new identifier adds a record, so a flood of made-up ones stops before reaching the database.
+    if (!withinFloodLimit(request, "login", 300)) throw new HttpError(429, "Demasiados intentos. Espera un poco antes de volver a probar.");
     // In order, from narrow to wide: an attempt turned away by one limit must not count towards the next, or a single
     // address could use up the limit of an account and keep its owner out.
     let rate = await consumeRateLimit(request, "login", identifier, 6, 15 * 60_000);

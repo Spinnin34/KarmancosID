@@ -198,7 +198,21 @@ test("an administrator must finish two-step verification before the console open
   const listed: { name: string; logo: string | null }[] = await (await page.request.get("/api/admin/clients")).json();
   expect(listed.find((entry) => entry.name === "Tienda")?.logo).toBe(source);
 
+  // The server asks an administrator who signed in a while ago to confirm it is them: giving up changes nothing.
+  let stale = 2;
+  await page.route("**/api/admin/clients/*/logo", async (route) => {
+    if (route.request().method() !== "DELETE" || stale-- <= 0) return route.continue();
+    await route.fulfill({ status: 403, json: { message: "Confirma que eres tú para continuar.", code: "reauthentication_required" } });
+  });
+  const check = page.getByRole("dialog", { name: "Confirma que eres tú" });
   await dialog.getByRole("button", { name: "Quitar" }).click();
+  await expect(check).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(check).toBeHidden();
+  await expect(mark).toBeVisible();
+  await dialog.getByRole("button", { name: "Quitar" }).click();
+  await check.locator("input[type=password]").fill("consola-local-de-pruebas");
+  await check.getByRole("button", { name: "Continuar" }).click();
   await expect(dialog.locator(".photo .monogram img")).toBeHidden();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();

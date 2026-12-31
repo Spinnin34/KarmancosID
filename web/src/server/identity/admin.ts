@@ -10,17 +10,23 @@ import { describeDevice, logAudit } from "./operations";
 import { hashPassword } from "./password";
 import { validateScopes } from "./scopes";
 import { sessionReference, validateBackchannelLogoutUri, validateIdentity, validateOrigins, validatePublicUrl, validateRedirectUris } from "./security";
-import { activeSessionFilter, loadSession, requireAdmin, requireCsrf } from "./session";
+import { activeSessionFilter, loadSession, requireAdmin, requireCsrf, requireRecentAuthentication } from "./session";
 import { HttpError, type IdentityUser, type OAuthClient } from "./types";
 import { adminUserResponse, updateUserIdentity } from "./user-repository";
 
 export async function adminEndpoint(request: Request, path: string): Promise<Response | null> {
   if (!path.startsWith("/api/admin/")) return null;
   const context = await loadSession(request);
-  const recovery = await adminRecoveryEndpoint(request, path, context);
-  if (recovery) return recovery;
   const method = request.method.toUpperCase();
   requireAdmin(context);
+  // Sessions stay open for good, so a stolen one must not be enough to create administrators, read secrets or redirect
+  // sign-ins. Checked here once so that a new action cannot forget it.
+  if (method !== "GET" && method !== "HEAD") {
+    requireCsrf(request, context);
+    requireRecentAuthentication(context);
+  }
+  const recovery = await adminRecoveryEndpoint(request, path, context);
+  if (recovery) return recovery;
   const { collections } = await getStore();
 
   if (method === "GET" && path === "/api/admin/overview") {

@@ -862,3 +862,97 @@ test("rate limits group IPv6 by network", async () => {
   assert.equal(network("203.0.113.4"), "203.0.113.4");
   assert.notEqual(network("::ffff:203.0.113.4"), network("::ffff:203.0.113.5"));
 });
+
+test("a console session left open cannot change anything until its owner confirms who they are", async () => {
+  const { collections } = await getStore();
+  await collections.rateLimits.deleteMany({});
+  const admin = await signUp("stale");
+  const target = await signUp("victim");
+  const { client } = await createTestClient({ clientType: "confidential" });
+  await collections.users.updateOne({ _id: admin.user._id }, { $set: { role: "ADMIN" } });
+  await collections.sessions.updateOne({ _id: sessionKey(admin.jar.get("KARMANCOSID")!) }, { $set: { mfaVerifiedAt: new Date(0), authenticatedAt: new Date(0) } });
+  assert.equal((await call(admin.jar, "/api/admin/overview")).status, 200, "looking does not need it");
+  const changes: [string, string, Record<string, unknown>][] = [
+    ["POST", `/api/admin/users/${target.user._id}/recovery-code`, {}],
+    ["PATCH", `/api/admin/users/${target.user._id}/access`, { role: "ADMIN" }],
+    ["POST", `/api/admin/users/${target.user._id}/password`, { password: "1" }],
+    ["PATCH", `/api/admin/users/${target.user._id}/profile`, {}],
+    ["POST", "/api/admin/clients", {}],
+    ["PATCH", `/api/admin/clients/${client._id}`, { redirectUris: ["https://attacker.example/callback"] }],
+    ["POST", `/api/admin/clients/${client._id}/secret`, {}],
+    ["DELETE", `/api/admin/clients/${client._id}`, {}],
+  ];
+  for (const [method, path, body] of changes) {
+    const response = await call(admin.jar, path, { method, body });
+    assert.equal(response.status, 403, path);
+    assert.equal((await json(response)).code, "reauthentication_required", path);
+  }
+  assert.equal((await call(admin.jar, "/api/auth/reauthenticate", { method: "POST", body: { password: admin.password } })).status, 204);
+  assert.equal((await call(admin.jar, `/api/admin/clients/${client._id}/secret`, { method: "POST", body: {} })).status, 200);
+});
+
+test("introspection gives the email only when it was granted", async () => {
+  const { jar, user } = await signUp("introspect");
+  const { client } = await createTestClient();
+  const introspect = async (token: string) => json(await call(new Map(), "/oauth2/introspect", { method: "POST", body: new URLSearchParams({ client_id: client.clientId, token }) }));
+  const without = await introspect((await tokensFor(jar, client, "openid email", "openid")).access_token);
+  assert.equal(without.active, true);
+  assert.ok(!JSON.stringify(without).includes(user.email));
+  await call(jar, authorizePath(client.clientId, "openid email", { prompt: "consent" }));
+  const form = new URLSearchParams({ _csrf: jar.get("XSRF-TOKEN")!, client_id: client.clientId, state: "state-1" });
+  form.append("scope", "openid");
+  form.append("scope", "email");
+  assert.equal((await call(jar, "/oauth2/authorize", { method: "POST", body: form })).status, 302);
+  const granted = await introspect((await tokensFor(jar, client, "openid email")).access_token);
+  assert.equal(granted.username, user.email);
+});
+
+test("second factor codes are limited per account from any address, and recovery codes still work", async () => {
+  const { collections } = await getStore();
+  await collections.rateLimits.deleteMany({});
+  const { jar, username, password } = await signUp("guess");
+  const { secret } = await json(await call(jar, "/api/auth/mfa/setup"));
+  const step = Math.floor(Date.now() / 30_000);
+  const enabled = await json(await call(jar, "/api/auth/mfa/setup/verify", { method: "POST", body: { code: totpForStep(String(secret), step) } }));
+  const [recoveryCode] = enabled.recoveryCodes as string[];
+  const other: CookieJar = new Map();
+  await initializeCsrf(other);
+  await call(other, "/api/auth/login", { method: "POST", body: { identifier: username, password } });
+  const valid = new Set([-1, 0, 1, 2, 3].map((offset) => totpForStep(String(secret), step + offset)));
+  const wrong = ["000000", "111111", "222222", "333333", "444444", "555555"].find((code) => !valid.has(code))!;
+  const verify = async (code: string, index: number) => (await call(other, "/api/auth/mfa/verify", { method: "POST", ip: `203.0.113.${index}`, body: { code } })).status;
+  for (let index = 1; index <= 20; index++) assert.equal(await verify(wrong, index), 401);
+  assert.equal(await verify(wrong, 21), 429);
+  assert.equal(await verify(recoveryCode, 22), 200);
+  await collections.rateLimits.deleteMany({});
+});
+
+test("a flood from one address stops before it reaches the database", async () => {
+  const { collections } = await getStore();
+  const ip = "198.51.100.99";
+  const before = await collections.sessions.countDocuments();
+  const statuses = await Promise.all(Array.from({ length: 320 }, async () => (await call(new Map(), "/api/auth/csrf", { ip })).status));
+  assert.equal(statuses.filter((status) => status === 200).length, 300);
+  assert.equal(statuses.filter((status) => status === 429).length, 20);
+  assert.equal(await collections.sessions.countDocuments(), before + 300);
+
+  const { withinFloodLimit } = await import("../src/server/identity/flood-gate");
+  const request = new Request(issuerOrigin, { headers: { "x-real-ip": "198.51.100.98" } });
+  assert.equal(withinFloodLimit(request, "test", 1), true);
+  assert.equal(withinFloodLimit(request, "test", 1), false);
+  assert.equal(withinFloodLimit(request, "test", 1, Date.now() + 11 * 60_000), true, "the count starts again");
+});
+
+test("indexes can be applied on every start, and one failure does not stop the rest", async () => {
+  const { ensureIndexes } = await import("../scripts/indexes.mjs");
+  const { db, collections } = await getStore();
+  assert.deepEqual(await ensureIndexes(db), []);
+  assert.deepEqual(await ensureIndexes(db), []);
+  assert.ok((await collections.sessions.indexes()).some((index) => index.name === "ttl_identity_sessions" && index.expireAfterSeconds === 0));
+
+  const broken = db.client.db(`${testDatabaseName}_dup`);
+  await broken.collection("identity_users").insertMany([{ email: "same@example.test", username: "a" }, { email: "same@example.test", username: "b" }]);
+  assert.deepEqual(await ensureIndexes(broken), ["identity_users (DuplicateKey)"]);
+  assert.ok((await broken.collection("identity_sessions").indexes()).some((index) => index.name === "ttl_identity_sessions"));
+  await broken.dropDatabase();
+});

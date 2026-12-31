@@ -4,6 +4,7 @@ import { HttpError, type AuthenticationMethod, type IdentitySession, type Identi
 import { getStore } from "./storage";
 import { appendCookie } from "./http";
 import { isAuthorizationRequestCurrent } from "./auth-flow";
+import { withinFloodLimit } from "./flood-gate";
 
 const PERSISTENT_SESSION_SECONDS = 100 * 365 * 24 * 60 * 60;
 const TEMPORARY_SESSION_SECONDS = 30 * 60;
@@ -114,6 +115,8 @@ export async function loadSession(request: Request, create = false): Promise<Ses
   }
 
   if (!create) return rememberSession(request, null);
+  // Anyone can ask for an anonymous session, and each one is a stored document.
+  if (!withinFloodLimit(request, "session", 300)) throw new HttpError(429, "Demasiadas peticiones desde esta conexión. Espera unos minutos.");
   const now = new Date();
   const newSid = randomToken(32);
   const created: IdentitySession = {

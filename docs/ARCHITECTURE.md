@@ -22,7 +22,7 @@ Vercel aloja la aplicación y ejecuta sus rutas API. MongoDB es un servicio exte
 - `web/src/server/identity/*-repository.ts`: consultas de usuarios, clientes y consentimientos separadas de las rutas.
 - `web/src/server/identity/operations.ts`: auditoría y límites de peticiones.
 - `web/src/server/identity/types.ts`: contratos de persistencia y protocolo.
-- `web/scripts/create-indexes.mjs`: inicialización repetible de índices, ejecutada como tarea operativa.
+- `web/scripts/indexes.mjs`: índices de MongoDB. `serve.mjs` los aplica al arrancar y `create-indexes.mjs` permite hacerlo a mano.
 - `sdk/`: SDK de navegador. Las rutas OIDC y exportaciones del SDK forman contratos públicos estables.
 
 ## Identidad, MFA y recuperación

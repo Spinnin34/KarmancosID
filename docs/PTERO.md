@@ -18,6 +18,6 @@ Antes del corte verifica `/api/health`, `/.well-known/openid-configuration`, `/o
 
 ## Índices y versiones nuevas
 
-Ejecuta `bun run db:indexes` desde `web/` con las variables de la base de producción cuando una versión añada colecciones. Las llaves de acceso y los datos de aplicaciones tienen índices propios; sin ellos todo funciona, pero más despacio.
+El servidor crea los índices que falten cada vez que arranca y escribe `Indexes are current` en la consola. Si aparece `Indexes missing in`, revisa esa colección (normalmente hay duplicados) y ejecuta `bun run db:indexes` desde `web/` con las variables de producción. Sin los índices de caducidad, las sesiones y los límites vencidos no se borran nunca y la base crece sin parar.
 
 Las llaves de acceso quedan ligadas a `id.karmancos.space`. Los datos que guardan las aplicaciones se cifran con `KARMANCOS_DATA_ENCRYPTION_KEY_B64` o, si falta, con una clave derivada de `KARMANCOS_SUBJECT_HMAC_SECRET`. Conserva la que uses junto con las copias de seguridad.

@@ -3,7 +3,7 @@ import { computed, ref } from "vue";
 import Button from "@/components/ui/Button.vue";
 import ResourceState from "@/components/shell/ResourceState.vue";
 import type { AdminApplication, Overview } from "./contracts";
-import { askToConfirm, notify } from "@/lib/feedback";
+import { adminChange, askToConfirm, notify } from "@/lib/feedback";
 import { formatRelative } from "@/lib/format";
 import { identityApi } from "@/lib/identity-api";
 import { useAction, useResource } from "@/lib/resource";
@@ -25,7 +25,7 @@ async function review(item: AdminApplication, status: "APPROVED" | "REJECTED") {
     action: approve ? "Aprobar" : "Rechazar",
   })) return;
   await run(`${item.id}-${status}`, async () => {
-    await identityApi(`/api/admin/applications/${encodeURIComponent(item.id)}`, { method: "PATCH", body: { status } });
+    await adminChange(`/api/admin/applications/${encodeURIComponent(item.id)}`, { method: "PATCH", body: { status } });
     await reload();
     emit("changed");
     notify(approve ? `${item.name} ya está activa. Sus credenciales están en Aplicaciones.` : "Solicitud rechazada");
