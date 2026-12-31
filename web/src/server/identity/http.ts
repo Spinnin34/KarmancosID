@@ -1,3 +1,4 @@
+import { isIPv6 } from "node:net";
 import { HttpError } from "./types";
 
 export function json(data: unknown, status = 200, headers: HeadersInit = {}) {
@@ -83,6 +84,19 @@ export function clientIp(request: Request): string {
   return request.headers.get("x-real-ip")?.trim()
     || request.headers.get("x-forwarded-for")?.split(",").map((part) => part.trim()).filter(Boolean).at(-1)
     || "unknown";
+}
+
+/** One IPv6 customer gets at least a /64, so counting single addresses would hand out endless attempts. */
+export function clientNetwork(request: Request): string {
+  const ip = clientIp(request).split("%")[0];
+  if (!isIPv6(ip)) return ip;
+  const canonical = new URL(`http://[${ip}]`).hostname.slice(1, -1);
+  if (canonical.startsWith("::ffff:")) return canonical;
+  const [head, tail] = canonical.split("::");
+  const start = head ? head.split(":") : [];
+  const end = tail ? tail.split(":") : [];
+  const groups = tail === undefined ? start : [...start, ...Array<string>(8 - start.length - end.length).fill("0"), ...end];
+  return `${groups.slice(0, 4).join(":")}::/64`;
 }
 
 export function requireString(value: unknown, _field: string, max = 4096): string {

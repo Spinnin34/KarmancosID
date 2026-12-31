@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { MongoServerError } from "mongodb";
 import { getStore } from "./storage";
 import { normalizeEmail, sha256 } from "./security";
-import { clientIp } from "./http";
+import { clientNetwork } from "./http";
 
 export async function logAudit(actorEmail: string, action: string, subject: string, request?: Request) {
   const { collections } = await getStore();
@@ -30,12 +30,22 @@ export async function logSignIn(actorEmail: string, action: string, request: Req
   });
 }
 
+function rateLimitKey(request: Request, kind: string, subject: string, options: { perIp?: boolean }) {
+  return sha256(`${kind}\0${options.perIp === false ? "*" : clientNetwork(request)}\0${subject}`);
+}
+
+/** Gives back an attempt that turned out to be legitimate. Counting first and refunding later leaves no gap for parallel requests. */
+export async function refundRateLimit(request: Request, kind: string, subject: string, options: { perIp?: boolean } = {}) {
+  const { collections } = await getStore();
+  await collections.rateLimits.updateOne({ _id: rateLimitKey(request, kind, subject, options), requestCount: { $gt: 0 } }, [{ $set: { requestCount: { $add: ["$requestCount", -1] } } }]);
+}
+
 export async function consumeRateLimit(request: Request, kind: string, subject: string, limit: number, windowMs: number, options: { perIp?: boolean } = {}) {
   const { collections } = await getStore();
   const now = new Date();
   const cutoff = new Date(now.getTime() - windowMs);
   // Counting per address stops one noisy client; counting without it stops a distributed attack on one account.
-  const key = sha256(`${kind}\0${options.perIp === false ? "*" : clientIp(request)}\0${subject}`);
+  const key = rateLimitKey(request, kind, subject, options);
   const resetWindow = { $lte: [{ $ifNull: ["$windowStartedAt", new Date(0)] }, cutoff] };
   let bucket: Record<string, unknown> | null;
   const update = [{ $set: {

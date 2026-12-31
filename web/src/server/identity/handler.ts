@@ -42,7 +42,8 @@ export async function handleIdentityRequest(request: Request): Promise<Response>
       const message = error.message;
       const oauthError = message === "invalid_client" ? "invalid_client"
         : error.status === 401 ? "invalid_client"
-          : "invalid_request";
+          : error.status === 429 || error.status === 503 ? "temporarily_unavailable"
+            : "invalid_request";
       return refreshSessionCookies(request, json({ error: oauthError, error_description: error.status >= 500 ? "No se pudo completar la solicitud." : message }, error.status));
     }
     return refreshSessionCookies(request, safeJsonError(error));

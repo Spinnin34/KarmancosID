@@ -3,7 +3,7 @@ import { clientLogoUrl } from "./client-repository";
 import { getStore } from "./storage";
 import { addSessionCookies, clearAuthCookies, loadSession, needsSecondFactor, requireAuthenticated, requireCsrf } from "./session";
 import { completeSignIn, destinationFor, keepAuthorization } from "./sign-in";
-import { consumeRateLimit, logAudit } from "./operations";
+import { consumeRateLimit, logAudit, refundRateLimit } from "./operations";
 import { createUser, findUserByEmail, findUserByIdentifier, pictureUrl, userResponse } from "./user-repository";
 import { isAuthorizationRequestCurrent } from "./auth-flow";
 import { logoutIdentitySession } from "./logout";
@@ -86,13 +86,12 @@ export async function authEndpoint(request: Request, path: string): Promise<Resp
     const identifier = normalizeIdentifier(String(input.identifier ?? input.email ?? ""));
     const password = requireString(input.password, "password", 128);
     keepAuthorization(context, input.continueAuthorization === true);
-    const limits = await Promise.all([
-      consumeRateLimit(request, "login", identifier, 6, 15 * 60_000),
-      // One address trying many accounts, and many addresses trying one account.
-      consumeRateLimit(request, "login-ip", "all", 40, 15 * 60_000),
-      consumeRateLimit(request, "login-account", identifier, 60, 15 * 60_000, { perIp: false }),
-    ]);
-    const rate = { allowed: limits.every((limit) => limit.allowed), retryAfterSeconds: Math.max(...limits.map((limit) => limit.allowed ? 0 : limit.retryAfterSeconds)) };
+    // In order, from narrow to wide: an attempt turned away by one limit must not count towards the next, or a single
+    // address could use up the limit of an account and keep its owner out.
+    let rate = await consumeRateLimit(request, "login", identifier, 6, 15 * 60_000);
+    // One address trying many accounts, and many addresses trying one account.
+    if (rate.allowed) rate = await consumeRateLimit(request, "login-ip", "all", 40, 15 * 60_000);
+    if (rate.allowed) rate = await consumeRateLimit(request, "login-account", identifier, 60, 15 * 60_000, { perIp: false });
     if (!rate.allowed) {
       return json({ message: "Demasiados intentos. Espera un poco antes de volver a probar." }, 429, { "Retry-After": String(rate.retryAfterSeconds) });
     }
@@ -103,6 +102,11 @@ export async function authEndpoint(request: Request, path: string): Promise<Resp
     if (!user || !user.active || !passwordMatches) {
       throw new HttpError(401, "El usuario o la contraseña no son correctos.");
     }
+    // The wide limits are for failures: people who share a connection should not run out by signing in correctly.
+    await Promise.all([
+      refundRateLimit(request, "login-ip", "all"),
+      refundRateLimit(request, "login-account", identifier, { perIp: false }),
+    ]);
     if (hasLegacyPasswordHash(user.passwordHash)) {
       const upgradedHash = await hashPassword(password);
       const { collections } = await getStore();

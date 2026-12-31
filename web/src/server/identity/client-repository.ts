@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import bcrypt from "bcryptjs";
 import type { Sharp } from "sharp";
+import { bcryptCompare, bcryptHash } from "./bcrypt-queue";
 import { decryptClientSecret, encryptClientSecret } from "./client-secret";
 import { preserved, reference, subjectSector } from "./continuity";
 import { binaryBuffer, getStore } from "./storage";
-import { normalizeEmail, randomToken, sha256 } from "./security";
-import type { OAuthClient } from "./types";
+import { consumeRateLimit, refundRateLimit } from "./operations";
+import { normalizeEmail, randomToken, secureEqual, sha256 } from "./security";
+import { HttpError, type OAuthClient } from "./types";
 
 export async function removeGrantsForClient(clientId: string) {
   const { collections } = await getStore();
@@ -68,7 +69,7 @@ export async function readClientSecret(client: OAuthClient): Promise<string | nu
 
 export async function newClientSecret() {
   const secret = randomToken(32);
-  return { secret, fields: { clientSecret: await bcrypt.hash(secret, 12), clientSecretEncrypted: encryptClientSecret(secret) } };
+  return { secret, fields: { clientSecret: await bcryptHash(secret, 12), clientSecretEncrypted: encryptClientSecret(secret) } };
 }
 
 export async function createClient(input: ClientInput): Promise<{ client: OAuthClient; secret: string | null }> {
@@ -90,8 +91,21 @@ export async function createClient(input: ClientInput): Promise<{ client: OAuthC
   return { client, secret: credentials?.secret ?? null };
 }
 
-export async function compareClientSecret(client: OAuthClient, supplied: string) {
-  return Boolean(client.clientSecret && await bcrypt.compare(supplied, client.clientSecret));
+/**
+ * A client id is public, so anyone can make this run. The stored copy answers at no cost; bcrypt is only for older
+ * clients that have nothing but the hash, and for a copy that can no longer be opened.
+ */
+export async function compareClientSecret(request: Request, client: OAuthClient, supplied: string) {
+  if (!client.clientSecret) return false;
+  const stored = await readClientSecret(client).catch(() => null);
+  if (stored) return secureEqual(sha256(stored), sha256(supplied));
+
+  // Per address: a limit shared by the whole client would let a stranger lock the real app out.
+  const rate = await consumeRateLimit(request, "client-secret", client._id, 30, 60_000);
+  if (!rate.allowed) throw new HttpError(429, "Demasiados intentos. Espera un poco antes de volver a probar.");
+  const matches = await bcryptCompare(supplied, client.clientSecret);
+  if (matches) await refundRateLimit(request, "client-secret", client._id);
+  return matches;
 }
 
 /** Served from this site, never from the app's own servers: opening a consent screen tells the app nothing. */

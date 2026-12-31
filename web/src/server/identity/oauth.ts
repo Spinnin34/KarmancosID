@@ -221,7 +221,7 @@ async function authenticateClient(request: Request, form: URLSearchParams) {
   if (isPublic !== (authMethod === "none")) throw new HttpError(401, "invalid_client");
   if (authMethod === "none") {
     if (secret) throw new HttpError(401, "invalid_client");
-  } else if (!secret || !await compareClientSecret(client, secret)) {
+  } else if (!secret || !await compareClientSecret(request, client, secret)) {
     throw new HttpError(401, "invalid_client");
   }
   return { client, clientId };

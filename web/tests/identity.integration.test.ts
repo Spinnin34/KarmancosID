@@ -43,6 +43,7 @@ type RequestOptions = {
   body?: Record<string, unknown> | URLSearchParams;
   origin?: string;
   userAgent?: string;
+  ip?: string;
 };
 
 async function call(jar: CookieJar, path: string, options: RequestOptions = {}) {
@@ -50,6 +51,7 @@ async function call(jar: CookieJar, path: string, options: RequestOptions = {}) 
   const headers = new Headers();
   if (jar.size) headers.set("cookie", [...jar].map(([name, value]) => `${name}=${value}`).join("; "));
   if (options.userAgent) headers.set("user-agent", options.userAgent);
+  if (options.ip) headers.set("x-real-ip", options.ip);
   if (options.origin) headers.set("origin", options.origin);
   else if (!new Set(["GET", "HEAD"]).has(method)) headers.set("origin", issuerOrigin);
   if (options.body instanceof URLSearchParams) {
@@ -795,4 +797,68 @@ test("permissions of a connected app can be changed, and taking one away ends it
   assert.equal(await change(["email"]), 204);
   assert.equal(await tokens(), 0);
   assert.deepEqual([...(await app())?.scopes ?? []].sort(), ["email", "openid"]);
+});
+
+test("one address cannot lock an account, and correct passwords do not use up a shared connection", async () => {
+  const { collections } = await getStore();
+  await collections.rateLimits.deleteMany({});
+  const person = await signUp("lockout");
+  const attempt = async (password: string, ip: string) => {
+    const jar: CookieJar = new Map();
+    await initializeCsrf(jar);
+    return (await call(jar, "/api/auth/login", { method: "POST", ip, body: { identifier: person.username, password } })).status;
+  };
+  const statuses: number[] = [];
+  // Different addresses of one IPv6 network are the same attacker.
+  for (let index = 0; index < 65; index++) statuses.push(await attempt("wrong", `2001:db8:1:2::${(index + 1).toString(16)}`));
+  assert.equal(statuses.filter((status) => status === 401).length, 6);
+  assert.equal(statuses.filter((status) => status === 429).length, 59);
+  assert.equal(await attempt(person.password, "198.51.100.7"), 200, "the owner still gets in from elsewhere");
+
+  // Many addresses against one account are still stopped.
+  for (let index = 0; index < 54; index++) await attempt("wrong", `203.0.113.${index + 1}`);
+  assert.equal(await attempt("wrong", "203.0.113.200"), 429);
+
+  await collections.rateLimits.deleteMany({});
+  for (let index = 0; index < 3; index++) assert.equal(await attempt(person.password, "198.51.100.8"), 200);
+  const counts = (await collections.rateLimits.find({}).toArray()).map((bucket) => Number(bucket.requestCount)).sort();
+  assert.deepEqual(counts, [0, 0, 3]);
+  await collections.rateLimits.deleteMany({});
+});
+
+test("wrong client secrets are cheap to refuse, and limited for clients that only have a hash", async () => {
+  const { collections } = await getStore();
+  await collections.rateLimits.deleteMany({});
+  const { client, secret } = await createTestClient({ clientType: "confidential" });
+  const refresh = (value: string) => tokenCall({ grant_type: "refresh_token", refresh_token: "x" }, { id: client.clientId, value });
+  const flood = await Promise.all(Array.from({ length: 100 }, () => refresh("wrong")));
+  assert.ok(flood.every((response) => response.status === 401));
+  assert.equal(await collections.rateLimits.countDocuments(), 0, "bcrypt was never needed");
+  assert.equal((await refresh(secret!)).status, 400, "the secret is accepted and only the grant is wrong");
+
+  await collections.clients.updateOne({ _id: client._id }, { $unset: { clientSecretEncrypted: "" } });
+  assert.equal((await refresh(secret!)).status, 400);
+  const limited = await Promise.all(Array.from({ length: 32 }, () => refresh("wrong")));
+  assert.equal(limited.filter((response) => response.status === 401).length, 30);
+  const refused = limited.find((response) => response.status === 429)!;
+  assert.equal((await json(refused)).error, "temporarily_unavailable", "never invalid_grant, which would sign people out");
+  await collections.rateLimits.deleteMany({});
+});
+
+test("password hashing turns a flood away and then recovers", async () => {
+  const { bcryptHash } = await import("../src/server/identity/bcrypt-queue");
+  const results = await Promise.allSettled(Array.from({ length: 40 }, () => bcryptHash("value", 4)));
+  assert.equal(results.filter((result) => result.status === "fulfilled").length, 33);
+  const failure = results.find((result) => result.status === "rejected") as PromiseRejectedResult;
+  assert.equal(failure.reason.status, 503);
+  assert.match(await bcryptHash("value", 4), /^\$2/);
+});
+
+test("rate limits group IPv6 by network", async () => {
+  const { clientNetwork } = await import("../src/server/identity/http");
+  const network = (ip: string) => clientNetwork(new Request(issuerOrigin, { headers: { "x-real-ip": ip } }));
+  assert.equal(network("2001:db8::1"), "2001:db8:0:0::/64");
+  assert.equal(network("2001:db8:1:2:3:4:5:6"), "2001:db8:1:2::/64");
+  assert.equal(network("203.0.113.4"), "203.0.113.4");
+  assert.notEqual(network("::ffff:203.0.113.4"), network("::ffff:203.0.113.5"));
 });
